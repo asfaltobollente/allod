@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/asfaltobollente/allod/internal/backup"
@@ -6251,35 +6252,67 @@ runcmd:
 type panelDemuxListener struct {
 	underlying net.Listener
 	tlsConfig  *tls.Config
+
+	once      sync.Once
+	ready     chan net.Conn
+	done      chan struct{}
+	acceptErr error
+}
+
+func (l *panelDemuxListener) start() {
+	l.ready = make(chan net.Conn)
+	l.done = make(chan struct{})
+	sem := make(chan struct{}, 256)
+	go func() {
+		defer close(l.done)
+		for {
+			conn, err := l.underlying.Accept()
+			if err != nil {
+				l.acceptErr = err
+				return
+			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = conn.Close() // too many connections waiting for their first byte
+				continue
+			}
+			go func() {
+				defer func() { <-sem }()
+				l.sniff(conn)
+			}()
+		}
+	}()
+}
+
+// sniff peeks the first byte of one connection without blocking the accept loop.
+func (l *panelDemuxListener) sniff(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var firstByte [1]byte
+	n, err := conn.Read(firstByte[:])
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil || n == 0 {
+		_ = conn.Close()
+		return
+	}
+	var out net.Conn = &panelPrefixConn{Conn: conn, prefix: firstByte[:]}
+	if firstByte[0] == 0x16 {
+		out = tls.Server(out, l.tlsConfig)
+	}
+	select {
+	case l.ready <- out:
+	case <-l.done:
+		_ = conn.Close()
+	}
 }
 
 func (l *panelDemuxListener) Accept() (net.Conn, error) {
-	for {
-		conn, err := l.underlying.Accept()
-		if err != nil {
-			return nil, err
-		}
-
-		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-		var firstByte [1]byte
-		n, err := conn.Read(firstByte[:])
-		_ = conn.SetReadDeadline(time.Time{})
-
-		if err != nil || n == 0 {
-			_ = conn.Close()
-			continue
-		}
-
-		replay := &panelPrefixConn{
-			Conn:   conn,
-			prefix: firstByte[:],
-		}
-
-		if firstByte[0] == 0x16 {
-			return tls.Server(replay, l.tlsConfig), nil
-		}
-
-		return replay, nil
+	l.once.Do(l.start)
+	select {
+	case c := <-l.ready:
+		return c, nil
+	case <-l.done:
+		return nil, l.acceptErr
 	}
 }
 
