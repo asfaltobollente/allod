@@ -42,7 +42,17 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
-var validTriadUserRegex = regexp.MustCompile(`^[a-z0-9_.-]+$`)
+var validTriadUserRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,31}$`)
+var reservedFamilyUsernames = map[string]bool{
+	"root": true, "admin": true, "administrator": true,
+	"allod": true, "allod-data": true, "allod-vault": true, "allod-watch": true,
+	"daemon": true, "bin": true, "sys": true, "sync": true,
+	"games": true, "man": true, "lp": true, "mail": true, "news": true,
+	"uucp": true, "proxy": true, "www-data": true, "backup": true,
+	"list": true, "irc": true, "nobody": true, "sshd": true, "systemd-network": true,
+	"public": true, "photos": true, "media": true, "shares": true,
+	"global": true, "homes": true, "printers": true, "netlogon": true, "sysvol": true,
+}
 var validVaultMeshHostRegex = regexp.MustCompile(`^(100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[fd[0-9a-fA-F:]+\])(:[0-9]{1,5})?$`)
 var validModuleTagRegex = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
@@ -3379,9 +3389,14 @@ WantedBy=default.target
 		}
 
 		req.Username = strings.ToLower(strings.TrimSpace(req.Username))
-		if !validTriadUserRegex.MatchString(req.Username) || len(req.Username) < 2 {
+		if !validTriadUserRegex.MatchString(req.Username) {
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente non valido (solo lettere minuscole, numeri e trattini, min 2 caratteri)"})
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente non valido (2-32 caratteri: inizia con lettera minuscola o numero, poi lettere minuscole, numeri, '-' o '_')"})
+			return
+		}
+		if reservedFamilyUsernames[req.Username] {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente riservato dal sistema"})
 			return
 		}
 
@@ -3773,9 +3788,14 @@ WantedBy=default.target
 		req.LastName = strings.TrimSpace(req.LastName)
 		req.Email = strings.TrimSpace(req.Email)
 
-		if req.Username == "" || !validTriadUserRegex.MatchString(req.Username) || len(req.Username) < 2 {
+		if req.Username == "" || !validTriadUserRegex.MatchString(req.Username) {
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente non valido (solo lettere minuscole, numeri e trattini, min 2 caratteri)"})
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente non valido (2-32 caratteri: inizia con lettera minuscola o numero, poi lettere minuscole, numeri, '-' o '_')"})
+			return
+		}
+		if reservedFamilyUsernames[req.Username] {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente riservato dal sistema"})
 			return
 		}
 
