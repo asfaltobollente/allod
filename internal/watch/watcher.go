@@ -47,6 +47,7 @@ type PeerStatus struct {
 	LatestPayload       *NodeHealthPayload
 	StorageWarningSent  bool
 	SmartWarningSent    bool
+	TempWarningSent     bool
 }
 
 // Watcher manages background polling of one or more Allod nodes.
@@ -325,11 +326,7 @@ func (w *Watcher) SetSecretToken(token string) {
 	w.secretToken = strings.TrimSpace(token)
 }
 
-// HandleHeartbeat processes an incoming push heartbeat from an Allod node.
-func (w *Watcher) HandleHeartbeat(payload *NodeHealthPayload, token string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
+func (w *Watcher) checkTokenLocked(token string) error {
 	// Reject unauthenticated push heartbeats when secret_token is not configured
 	if w.secretToken == "" {
 		return fmt.Errorf("autenticazione fallita: secret_token non configurato sul ricevitore")
@@ -341,6 +338,23 @@ func (w *Watcher) HandleHeartbeat(payload *NodeHealthPayload, token string) erro
 	}
 	if subtle.ConstantTimeCompare([]byte(cleanedToken), []byte(w.secretToken)) != 1 {
 		return fmt.Errorf("autenticazione fallita: token non valido")
+	}
+	return nil
+}
+
+func (w *Watcher) checkToken(token string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.checkTokenLocked(token)
+}
+
+// HandleHeartbeat processes an incoming push heartbeat from an Allod node.
+func (w *Watcher) HandleHeartbeat(payload *NodeHealthPayload, token string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if err := w.checkTokenLocked(token); err != nil {
+		return err
 	}
 
 	if payload == nil {
@@ -355,6 +369,9 @@ func (w *Watcher) HandleHeartbeat(payload *NodeHealthPayload, token string) erro
 	now := time.Now()
 	peer, exists := w.peers[nodeID]
 	if !exists {
+		if len(w.peers) >= 64 {
+			return fmt.Errorf("limite massimo di nodi registrati (64) raggiunto")
+		}
 		peer = &PeerStatus{
 			ID:            nodeID,
 			IsOnline:      true,
@@ -405,10 +422,13 @@ func (w *Watcher) HandleHeartbeat(payload *NodeHealthPayload, token string) erro
 		peer.StorageWarningSent = false
 	}
 
-	if payload.CPUTemp >= 80.0 {
+	if payload.CPUTemp >= 80.0 && !peer.TempWarningSent {
+		peer.TempWarningSent = true
 		if w.OnWarning != nil {
 			go w.OnWarning(nodeID, "Temperatura CPU Elevata", fmt.Sprintf("Sensore termico a %.1f°C - possibile throttling.", payload.CPUTemp))
 		}
+	} else if payload.CPUTemp < 75.0 {
+		peer.TempWarningSent = false
 	}
 
 	return nil
@@ -447,13 +467,7 @@ func (w *Watcher) StartReceiver(port int, secretToken string) (*http.Server, err
 	return w.StartReceiverOn(os.Getenv("IP"), port, secretToken)
 }
 
-// StartReceiverOn launches the HTTP heartbeat receiver bound to a specific IP/host and port.
-func (w *Watcher) StartReceiverOn(bindIP string, port int, secretToken string) (*http.Server, error) {
-	if port <= 0 {
-		port = 8443
-	}
-	w.SetSecretToken(secretToken)
-
+func (w *Watcher) receiverHandler() http.Handler {
 	mux := http.NewServeMux()
 
 	// 1. Healthcheck endpoints
@@ -481,7 +495,12 @@ func (w *Watcher) StartReceiverOn(bindIP string, port int, secretToken string) (
 		if token == "" {
 			token = r.Header.Get("Authorization")
 		}
+		if err := w.checkToken(token); err != nil {
+			http.Error(rw, err.Error(), http.StatusUnauthorized)
+			return
+		}
 
+		r.Body = http.MaxBytesReader(rw, r.Body, 64<<10)
 		var payload NodeHealthPayload
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			http.Error(rw, "Invalid JSON: "+err.Error(), http.StatusBadRequest)
@@ -505,6 +524,18 @@ func (w *Watcher) StartReceiverOn(bindIP string, port int, secretToken string) (
 		})
 	})
 
+	return mux
+}
+
+// StartReceiverOn launches the HTTP heartbeat receiver bound to a specific IP/host and port.
+func (w *Watcher) StartReceiverOn(bindIP string, port int, secretToken string) (*http.Server, error) {
+	if port <= 0 {
+		port = 8443
+	}
+	w.SetSecretToken(secretToken)
+
+	mux := w.receiverHandler()
+
 	bindAddr := fmt.Sprintf(":%d", port)
 	bindIP = strings.TrimSpace(bindIP)
 	if bindIP != "" {
@@ -517,7 +548,11 @@ func (w *Watcher) StartReceiverOn(bindIP string, port int, secretToken string) (
 	}
 
 	srv := &http.Server{
-		Handler: mux,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	w.mu.Lock()

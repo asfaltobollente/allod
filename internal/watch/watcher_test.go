@@ -2,6 +2,7 @@ package watch
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -240,5 +241,62 @@ func TestReceiverPushMode(t *testing.T) {
 	}
 	if !strings.Contains(smartWarningDetails, "GUASTO IMMINENTE") {
 		t.Errorf("unexpected warning details: got %q", smartWarningDetails)
+	}
+}
+
+func TestReceiverAuthBeforeParsingTempDedupeAndPeerLimit(t *testing.T) {
+	w := NewWatcher(time.Minute, 10*time.Second)
+	w.SetSecretToken("correct-token")
+
+	var tempWarnings atomic.Int32
+	w.OnWarning = func(nodeID, title, details string) {
+		if strings.Contains(title, "Temperatura") {
+			tempWarnings.Add(1)
+		}
+	}
+
+	h := w.receiverHandler()
+
+	// 1. Bad token + malformed JSON body must return 401 (auth checked BEFORE parsing JSON).
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/heartbeat", strings.NewReader("{invalid-json"))
+	reqBad.Header.Set("X-Allod-Token", "wrong-token")
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before JSON parse on invalid token, got %d (%s)", recBad.Code, recBad.Body.String())
+	}
+
+	// 2. Two consecutive heartbeats with CPUTemp 85 trigger only one OnWarning.
+	hot := &NodeHealthPayload{NodeName: "node-1", StorageOK: true, SmartOK: true, CPUTemp: 85.0}
+	if err := w.HandleHeartbeat(hot, "correct-token"); err != nil {
+		t.Fatalf("first hot heartbeat failed: %v", err)
+	}
+	if err := w.HandleHeartbeat(hot, "correct-token"); err != nil {
+		t.Fatalf("second hot heartbeat failed: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := tempWarnings.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 temperature warning for consecutive CPUTemp=85, got %d", got)
+	}
+
+	// Cooling below 75 resets TempWarningSent so a subsequent spike triggers again.
+	cool := &NodeHealthPayload{NodeName: "node-1", StorageOK: true, SmartOK: true, CPUTemp: 70.0}
+	_ = w.HandleHeartbeat(cool, "correct-token")
+	_ = w.HandleHeartbeat(hot, "correct-token")
+	time.Sleep(50 * time.Millisecond)
+	if got := tempWarnings.Load(); got != 2 {
+		t.Fatalf("expected 2nd temperature warning after cooling <75 and rising again, got %d", got)
+	}
+
+	// 3. Registering more than 64 distinct nodes is rejected.
+	for i := 2; i <= 64; i++ {
+		p := &NodeHealthPayload{NodeName: fmt.Sprintf("node-%d", i), StorageOK: true, SmartOK: true}
+		if err := w.HandleHeartbeat(p, "correct-token"); err != nil {
+			t.Fatalf("node-%d failed unexpectedly: %v", i, err)
+		}
+	}
+	overflow := &NodeHealthPayload{NodeName: "node-65", StorageOK: true, SmartOK: true}
+	if err := w.HandleHeartbeat(overflow, "correct-token"); err == nil {
+		t.Fatalf("expected 65th distinct node to be rejected")
 	}
 }
