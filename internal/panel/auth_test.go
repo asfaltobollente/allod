@@ -105,6 +105,7 @@ func TestAdminAuthFlow(t *testing.T) {
 	// 2. Setup password
 	setupBody := bytes.NewBufferString(`{"password":"adminPassword456"}`)
 	req = httptest.NewRequest(http.MethodPost, "/api/auth/setup", setupBody)
+	req.RemoteAddr = "127.0.0.1:12345"
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -126,6 +127,7 @@ func TestAdminAuthFlow(t *testing.T) {
 	// 3. Second setup should fail
 	setupBody2 := bytes.NewBufferString(`{"password":"anotherPassword"}`)
 	req = httptest.NewRequest(http.MethodPost, "/api/auth/setup", setupBody2)
+	req.RemoteAddr = "127.0.0.1:12345"
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -542,6 +544,7 @@ func TestPasswordMinimumLengths(t *testing.T) {
 	// Admin setup requires >= 12 chars: test with 11 chars -> 400
 	shortAdmin := bytes.NewBufferString(`{"password":"shortAdmin1"}`) // 11 chars
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/setup", shortAdmin)
+	req.RemoteAddr = "127.0.0.1:12345"
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -551,6 +554,7 @@ func TestPasswordMinimumLengths(t *testing.T) {
 	// Admin setup with 13 chars -> 200
 	validAdmin := bytes.NewBufferString(`{"password":"validAdmin123"}`) // 13 chars
 	reqValid := httptest.NewRequest(http.MethodPost, "/api/auth/setup", validAdmin)
+	reqValid.RemoteAddr = "127.0.0.1:12345"
 	recValid := httptest.NewRecorder()
 	mux.ServeHTTP(recValid, reqValid)
 	if recValid.Code != http.StatusOK {
@@ -588,6 +592,7 @@ func TestAuthResponsesDoNotExposeTokenInJSON(t *testing.T) {
 	// 1. Setup admin
 	bodySetup := bytes.NewBufferString(`{"password":"validAdmin123456"}`)
 	reqSetup := httptest.NewRequest(http.MethodPost, "/api/auth/setup", bodySetup)
+	reqSetup.RemoteAddr = "127.0.0.1:12345"
 	recSetup := httptest.NewRecorder()
 	mux.ServeHTTP(recSetup, reqSetup)
 
@@ -738,5 +743,23 @@ func TestArgonSlotsLimitConcurrency(t *testing.T) {
 		if !ok {
 			t.Errorf("concurrent VerifyPassword returned false for valid password")
 		}
+	}
+}
+
+func TestIsLocalhostRejectsTestNet(t *testing.T) {
+	if isLocalhost("192.0.2.1:1234") {
+		t.Errorf("isLocalhost must reject TEST-NET-1 192.0.2.1")
+	}
+	if isLocalhost("192.0.2.1") {
+		t.Errorf("isLocalhost must reject TEST-NET-1 192.0.2.1 without port")
+	}
+	if isLocalhost("100.64.0.1:8080") {
+		t.Errorf("isLocalhost must reject mesh/external IP")
+	}
+	if !isLocalhost("127.0.0.1:12345") {
+		t.Errorf("isLocalhost should accept 127.0.0.1")
+	}
+	if !isLocalhost("[::1]:8080") {
+		t.Errorf("isLocalhost should accept ::1")
 	}
 }

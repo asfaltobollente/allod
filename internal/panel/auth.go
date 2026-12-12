@@ -439,7 +439,15 @@ func (h *AuthHandler) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	defer st.Close()
 
 	hasAdmin, err := st.HasAdminAuth()
-	if err == nil && hasAdmin {
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(PanelResponse{
+			Status:  "error",
+			Message: "Errore verifica stato configurazione admin: " + err.Error(),
+		})
+		return
+	}
+	if hasAdmin {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(PanelResponse{
 			Status:  "error",
@@ -571,7 +579,8 @@ func (h *AuthHandler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !VerifyPassword(req.Password, saltHex, storedHash) {
+	trimmedPass := strings.TrimSpace(req.Password)
+	if !VerifyPassword(trimmedPass, saltHex, storedHash) {
 		if h.RateLimiter != nil {
 			h.RateLimiter.RecordFailure(ip)
 		}
@@ -589,7 +598,7 @@ func (h *AuthHandler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Transparent rehash: if stored hash is legacy format, rehash to argon2id
 	if !strings.HasPrefix(storedHash, "argon2id$") {
-		if newHash, errHash := HashPasswordArgon2(req.Password); errHash == nil {
+		if newHash, errHash := HashPasswordArgon2(trimmedPass); errHash == nil {
 			_ = st.SetAdminAuth(newHash, "")
 		}
 	}
@@ -968,5 +977,5 @@ func isLocalhost(remoteAddr string) bool {
 	if ip == nil {
 		return host == "localhost"
 	}
-	return ip.IsLoopback() || host == "127.0.0.1" || host == "::1" || host == "192.0.2.1"
+	return ip.IsLoopback() || host == "127.0.0.1" || host == "::1"
 }
