@@ -256,9 +256,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 var safePathRegex = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]+$`)
+var windowsSafePathRegex = regexp.MustCompile(`^(?:[A-Za-z]:)?[/\\][A-Za-z0-9._+@/\\:-]+$`)
 
 func isAllowedPath(p string) bool {
-	if !safePathRegex.MatchString(p) {
+	if runtime.GOOS == "windows" {
+		if !windowsSafePathRegex.MatchString(p) {
+			return false
+		}
+	} else if !safePathRegex.MatchString(p) {
 		return false
 	}
 	clean := filepath.Clean(p)

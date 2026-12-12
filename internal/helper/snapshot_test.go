@@ -38,6 +38,7 @@ func TestExecuteSnapshotCreate_Validation(t *testing.T) {
 
 func TestExecuteSnapshotPrune_PlanAndLogic(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tmpDir)
 	snapDir := filepath.Join(tmpDir, ".snapshots")
 	if err := os.MkdirAll(snapDir, 0755); err != nil {
 		t.Fatalf("failed to create temp snapDir: %v", err)
@@ -84,6 +85,7 @@ func TestExecuteSnapshotPrune_PlanAndLogic(t *testing.T) {
 
 func TestExecuteSnapshotPrune_MissingDir(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tmpDir)
 	res := ExecuteSnapshotPrune(tmpDir, "", 5, 0, true)
 	if !res.Ok {
 		t.Errorf("expected ok for missing snapshots directory, got error: %s", res.Error)

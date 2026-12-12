@@ -104,7 +104,13 @@ func ExecuteSnapshotPrune(storageRoot, subvol string, keep int, maxAgeHours int,
 		keep = 7 // Default: retain 7 most recent snapshots
 	}
 
+	if !isAllowedPath(storageRoot) {
+		return Response{Ok: false, Error: "storage_root is outside allowed storage roots"}
+	}
 	snapshotDir := filepath.ToSlash(filepath.Join(storageRoot, ".snapshots"))
+	if li, errL := os.Lstat(snapshotDir); errL == nil && li.Mode()&os.ModeSymlink != 0 {
+		return Response{Ok: false, Error: "snapshot directory must not be a symlink"}
+	}
 	entries, err := os.ReadDir(snapshotDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -177,11 +183,19 @@ func ExecuteSnapshotPrune(storageRoot, subvol string, keep int, maxAgeHours int,
 	for _, d := range toDelete {
 		out, err := exec.Command(btrfsBin, "subvolume", "delete", d.Path).CombinedOutput()
 		if err != nil {
-			// Fallback if directory isn't recognized as btrfs subvolume
-			_ = os.RemoveAll(d.Path)
+			// Fallback for plain directories: confined to the snapshot dir, never follows symlinks out of it
+			_ = out
+			snapRoot, errRoot := os.OpenRoot(snapshotDir)
+			if errRoot != nil {
+				continue
+			}
+			errRm := snapRoot.RemoveAll(d.Name)
+			snapRoot.Close()
+			if errRm != nil {
+				continue
+			}
 		}
 		deletedCount++
-		_ = out
 	}
 
 	return Response{
