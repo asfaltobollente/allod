@@ -97,6 +97,24 @@ echo -e "${NC}"
 
 log_info "Configurazione Vault: Nome='${VAULT_NAME}', Quota='${QUOTA_STR}', Storage='${STORAGE_DIR}'"
 
+# Validazione input argomenti
+if [[ ! "$VAULT_NAME" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+  log_err "Nome vault non valido: '$VAULT_NAME' (consentiti solo A-Z, a-z, 0-9, _ e -, max 64 caratteri)"
+  exit 1
+fi
+if [[ ! "$LISTEN_PORT" =~ ^[0-9]+$ ]] || (( LISTEN_PORT < 1024 || LISTEN_PORT > 65535 )); then
+  log_err "Porta di ascolto non valida: '$LISTEN_PORT' (deve essere compresa tra 1024 e 65535)"
+  exit 1
+fi
+if [[ ! "$QUOTA_STR" =~ ^[0-9]+[GT]$ ]]; then
+  log_err "Quota disco non valida: '$QUOTA_STR' (usa formato es. 500G o 2T)"
+  exit 1
+fi
+if [[ ! "$STORAGE_DIR" =~ ^/[^[:space:]]+$ ]]; then
+  log_err "Percorso storage non valido: '$STORAGE_DIR' (deve essere assoluto e senza spazi)"
+  exit 1
+fi
+
 # Verifica Setup Key
 if [[ -z "${SETUP_KEY}" ]] && ! (command -v netbird &>/dev/null && netbird status 2>/dev/null | grep -qi "connected"); then
   log_err "Setup Key mancante e nodo non connesso a NetBird! Specifica '--key <NETBIRD_SETUP_KEY>'."
@@ -163,17 +181,25 @@ log_info "Installazione demone rest-server (v${REST_SERVER_VERSION})..."
 BIN_TARGET="/usr/local/bin/rest-server"
 if [[ ! -f "$BIN_TARGET" ]]; then
   TMP_DIR=$(mktemp -d)
-  DOWNLOAD_URL="https://github.com/restic/rest-server/releases/download/v${REST_SERVER_VERSION}/rest-server_${REST_SERVER_VERSION}_linux_${R_ARCH}.tar.gz"
+  ARCHIVE_NAME="rest-server_${REST_SERVER_VERSION}_linux_${R_ARCH}.tar.gz"
+  DOWNLOAD_URL="https://github.com/restic/rest-server/releases/download/v${REST_SERVER_VERSION}/${ARCHIVE_NAME}"
+  SUMS_URL="https://github.com/restic/rest-server/releases/download/v${REST_SERVER_VERSION}/SHA256SUMS"
   log_info "Download da $DOWNLOAD_URL ..."
-  curl -fsSL "$DOWNLOAD_URL" -o "$TMP_DIR/rs.tar.gz"
-  tar -xzf "$TMP_DIR/rs.tar.gz" -C "$TMP_DIR"
+  curl -fsSL "$DOWNLOAD_URL" -o "$TMP_DIR/$ARCHIVE_NAME"
+  curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS"
+  if ! (cd "$TMP_DIR" && grep " ${ARCHIVE_NAME}\$" SHA256SUMS | sha256sum -c -); then
+    log_err "Verifica SHA-256 fallita per ${ARCHIVE_NAME}!"
+    rm -rf "$TMP_DIR"
+    exit 1
+  fi
+  tar -xzf "$TMP_DIR/$ARCHIVE_NAME" -C "$TMP_DIR"
   
   # Trova il binario estratto
   EXTRACTED_BIN=$(find "$TMP_DIR" -type f -name "rest-server" | head -n1)
   if [[ -f "$EXTRACTED_BIN" ]]; then
     mv "$EXTRACTED_BIN" "$BIN_TARGET"
     chmod +x "$BIN_TARGET"
-    log_ok "rest-server installato in $BIN_TARGET"
+    log_ok "rest-server installato e verificato (SHA-256) in $BIN_TARGET"
   else
     log_err "Binario rest-server non trovato nell'archivio scaricato!"
     rm -rf "$TMP_DIR"
@@ -184,10 +210,12 @@ else
   log_ok "rest-server è già presente in $BIN_TARGET"
 fi
 
-# 5. Creazione directory storage
+# 5. Utente dedicato e creazione directory storage
+id allod-vault &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin allod-vault
 mkdir -p "${STORAGE_DIR}"
+chown -R allod-vault:allod-vault "${STORAGE_DIR}"
 chmod 750 "${STORAGE_DIR}"
-log_ok "Directory storage pronta su: ${STORAGE_DIR}"
+log_ok "Directory storage pronta su: ${STORAGE_DIR} (owner: allod-vault)"
 
 # 6. Creazione Servizio Systemd
 SERVICE_FILE="/etc/systemd/system/allod-vault.service"
@@ -200,6 +228,8 @@ else
   LISTEN_ADDR="[${NETBIRD_IPV6}]:${LISTEN_PORT}"
 fi
 
+QUOTA_BYTES=$(numfmt --from=iec "${QUOTA_STR}")
+
 cat << EOF > "$SERVICE_FILE"
 [Unit]
 Description=Allod Standalone Vault (Append-Only Restic Receiver)
@@ -208,10 +238,20 @@ Wants=network-online.target netbird.service
 
 [Service]
 Type=simple
-ExecStart=${BIN_TARGET} --append-only --no-auth --listen ${LISTEN_ADDR} --path ${STORAGE_DIR}
+User=allod-vault
+Group=allod-vault
+ExecStart=${BIN_TARGET} --append-only --no-auth --listen ${LISTEN_ADDR} --path ${STORAGE_DIR} --max-size ${QUOTA_BYTES}
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=${STORAGE_DIR}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
 StandardOutput=journal
 StandardError=journal
 
