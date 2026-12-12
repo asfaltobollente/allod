@@ -1314,3 +1314,55 @@ func TestUsersCreateRejectsRoot(t *testing.T) {
 		t.Fatalf("users.create accepted reserved account 'root'")
 	}
 }
+
+func TestEnsureUserShareDirRefusesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink and POSIX mode bit tests require Unix")
+	}
+	tmp := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tmp)
+
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(outside, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "shares"), 0775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(tmp, "shares", "eve")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureUserShareDir("eve"); err == nil {
+		t.Fatalf("expected ensureUserShareDir to reject symlinked user dir")
+	}
+
+	fi, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0755 {
+		t.Fatalf("outside directory mode modified: got %o, want 0755", fi.Mode().Perm())
+	}
+}
+
+func TestPrepareModuleStorageAndOdysseusPerms(t *testing.T) {
+	tmp := t.TempDir()
+	for _, mod := range []string{"passwords", "search", "odysseus"} {
+		if err := PrepareModuleStorage(tmp, mod, false); err != nil {
+			t.Fatalf("PrepareModuleStorage(%s) failed: %v", mod, err)
+		}
+	}
+	for _, expected := range []string{
+		filepath.Join(tmp, "passwords", "secrets", "vaultwarden.env"),
+		filepath.Join(tmp, "search", "secrets", "searxng.env"),
+		filepath.Join(tmp, "search", "config", "settings.yml"),
+		filepath.Join(tmp, "odysseus", "models"),
+		filepath.Join(tmp, "odysseus", "local"),
+		filepath.Join(tmp, "odysseus", "secrets"),
+	} {
+		if _, err := os.Stat(expected); err != nil {
+			t.Errorf("expected path %s to exist: %v", expected, err)
+		}
+	}
+}

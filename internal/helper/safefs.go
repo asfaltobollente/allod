@@ -44,8 +44,10 @@ func logFsErr(op, rel string, err error) {
 // ensureDirInRoot creates rel inside root, refusing symlinks, then applies mode and owner.
 func ensureDirInRoot(root *os.Root, rel string, mode os.FileMode, uid, gid int) error {
 	slashRel := filepath.ToSlash(rel)
-	if err := root.MkdirAll(slashRel, 0775); err != nil {
-		return fmt.Errorf("mkdir %s: %w", slashRel, err)
+	if slashRel != "." {
+		if err := root.MkdirAll(slashRel, 0775); err != nil {
+			return fmt.Errorf("mkdir %s: %w", slashRel, err)
+		}
 	}
 	fi, err := root.Lstat(slashRel)
 	if err != nil {
@@ -88,9 +90,75 @@ func applyTreePermsInRoot(root *os.Root, rel string, uid, gid int, rwMask, execM
 	})
 }
 
-// chownTreeInRoot applies owner and g+rwX recursively without following symlinks.
-func chownTreeInRoot(root *os.Root, rel string, uid, gid int) error {
-	return applyTreePermsInRoot(root, rel, uid, gid, 0060, 0010)
+// chownTreeInRoot applies owner and g+rwX (or g+rX when groupWrite is false)
+// recursively without following symlinks.
+func chownTreeInRoot(root *os.Root, rel string, uid, gid int, groupWrite bool) error {
+	var rwMask os.FileMode = 0040
+	if groupWrite {
+		rwMask = 0060
+	}
+	return applyTreePermsInRoot(root, rel, uid, gid, rwMask, 0010)
+}
+
+// ensureUserShareDir prepares /mnt/allod-storage/shares and shares/<username> safely via os.Root.
+func ensureUserShareDir(username string) error {
+	if !validNameRegex.MatchString(username) {
+		return fmt.Errorf("invalid username %q", username)
+	}
+	root, err := os.OpenRoot(getStorageBaseDir())
+	if err != nil {
+		return fmt.Errorf("open storage root: %w", err)
+	}
+	defer root.Close()
+
+	_, dataGID := lookupOwnerIDs(":allod-data")
+	if err := ensureDirInRoot(root, "shares", 0775|os.ModeSetgid, 0, dataGID); err != nil {
+		return err
+	}
+
+	userUID, allodGID := lookupOwnerIDs(username + ":allod")
+	relUser := "shares/" + username
+	if err := ensureDirInRoot(root, relUser, 0750|os.ModeSetgid, userUID, allodGID); err != nil {
+		return err
+	}
+	return chownTreeInRoot(root, relUser, userUID, allodGID, false)
+}
+
+// ensureShareApplyDirs creates and sets permissions on share path, public folder,
+// and media subfolders strictly inside getStorageBaseDir() via os.Root.
+func ensureShareApplyDirs(path string) error {
+	storageBase := getStorageBaseDir()
+	rel, err := filepath.Rel(storageBase, path)
+	if err != nil {
+		return fmt.Errorf("share path must be inside storage base dir %s: %w", storageBase, err)
+	}
+	relSlash := filepath.ToSlash(rel)
+	if relSlash == ".." || strings.HasPrefix(relSlash, "../") || filepath.IsAbs(rel) {
+		return fmt.Errorf("share path %s is outside storage base dir %s", path, storageBase)
+	}
+	root, errRoot := os.OpenRoot(storageBase)
+	if errRoot != nil {
+		return fmt.Errorf("open storage root: %w", errRoot)
+	}
+	defer root.Close()
+
+	_, dataGID := lookupOwnerIDs(":allod-data")
+	if err := ensureDirInRoot(root, relSlash, 0775|os.ModeSetgid, 0, dataGID); err != nil {
+		return err
+	}
+	pubRel := filepath.ToSlash(filepath.Join(relSlash, "public"))
+	if strings.HasSuffix(filepath.ToSlash(path), "/public") {
+		pubRel = relSlash
+	}
+	if err := ensureDirInRoot(root, pubRel, 0775|os.ModeSetgid, 0, dataGID); err != nil {
+		return err
+	}
+	for _, sub := range []string{"film", "musica", "serie", "movies", "tv", "music"} {
+		if err := ensureDirInRoot(root, filepath.ToSlash(filepath.Join(pubRel, sub)), 0775|os.ModeSetgid, 0, dataGID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chmodTreeWorldInRoot applies go+rwX recursively inside root without following symlinks

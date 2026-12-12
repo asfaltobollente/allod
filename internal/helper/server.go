@@ -860,23 +860,13 @@ func (s *Server) processRequest(req Request) Response {
 		if !req.Plan {
 			_ = exec.Command("groupadd", "-f", "allod-data").Run()
 
-			_ = os.MkdirAll(path, 0775)
-			_ = exec.Command("chmod", "2775", path).Run()
-			_ = exec.Command("chown", "root:allod-data", path).Run()
-
-			// Ensure public folder and media subfolders with 2775
-			pubPath := filepath.Join(path, "public")
-			if strings.HasSuffix(path, "/public") {
-				pubPath = path
+			if err := ensureShareApplyDirs(path); err != nil {
+				return Response{Ok: false, Error: fmt.Sprintf("Failed to prepare share directories: %v", err)}
 			}
-			_ = os.MkdirAll(pubPath, 0775)
-			_ = exec.Command("chmod", "2775", pubPath).Run()
-			_ = exec.Command("chown", "root:allod-data", pubPath).Run()
-			for _, sub := range []string{"film", "musica", "serie", "movies", "tv", "music"} {
-				subDir := filepath.Join(pubPath, sub)
-				_ = os.MkdirAll(subDir, 0775)
-				_ = exec.Command("chmod", "2775", subDir).Run()
-				_ = exec.Command("chown", "root:allod-data", subDir).Run()
+
+			pubPath := filepath.Join(path, "public")
+			if strings.HasSuffix(filepath.ToSlash(path), "/public") {
+				pubPath = path
 			}
 
 			smbConf := "/etc/samba/smb.conf"
@@ -884,7 +874,7 @@ func (s *Server) processRequest(req Request) Response {
 				sContent := string(content)
 				if enabled {
 					// Configure [public] share only when explicitly requested
-					if (name == "public" || strings.HasSuffix(path, "/public")) && !strings.Contains(sContent, "[public]") {
+					if (name == "public" || strings.HasSuffix(filepath.ToSlash(path), "/public")) && !strings.Contains(sContent, "[public]") {
 						publicSnippet := fmt.Sprintf("\n[public]\n   comment = Cartella pubblica Allod (Jellyfin Media)\n   path = %s\n   browseable = yes\n   read only = no\n   guest ok = no\n   create mask = 0660\n   directory mask = 2770\n   force create mode = 0660\n   force directory mode = 2770\n   force group = allod-data\n   hide unreadable = yes\n", pubPath)
 						sContent += publicSnippet
 					}
@@ -1063,15 +1053,9 @@ func (s *Server) processRequest(req Request) Response {
 			if err := ensureLinuxUser(username); err != nil {
 				return Response{Ok: false, Error: fmt.Sprintf("Failed to create Linux user '%s': %v", username, err)}
 			}
-			chmodBin := resolveExecutable("chmod", "/bin/chmod", "/usr/bin/chmod")
-			_ = exec.Command(chmodBin, "2775", "/mnt/allod-storage/shares").Run()
-
-			userSharePath := filepath.Join("/mnt/allod-storage/shares", username)
-			_ = os.MkdirAll(userSharePath, 0750)
-			_ = exec.Command(chmodBin, "2750", userSharePath).Run()
-			chownBin := resolveExecutable("chown", "/bin/chown", "/usr/bin/chown")
-			_ = exec.Command(chownBin, "-R", fmt.Sprintf("%s:allod", username), userSharePath).Run()
-			_ = exec.Command(chmodBin, "-R", "g+rX", userSharePath).Run()
+			if err := ensureUserShareDir(username); err != nil {
+				return Response{Ok: false, Error: fmt.Sprintf("Failed to prepare user share dir '%s': %v", username, err)}
+			}
 		}
 		return Response{Ok: true, Applied: !req.Plan, Plan: []string{fmt.Sprintf("useradd -M -s /usr/sbin/nologin %s", username)}}
 
@@ -1110,18 +1094,12 @@ func (s *Server) processRequest(req Request) Response {
 			}
 			_ = exec.Command(smbpasswdBin, "-e", username).Run()
 
-			// Ensure parent shares directory exists and allows traversal
-			chmodBin := resolveExecutable("chmod", "/bin/chmod", "/usr/bin/chmod")
-			_ = exec.Command(chmodBin, "2775", "/mnt/allod-storage/shares").Run()
 			addUserToAllodData(username)
 
-			// Ensure user directory /mnt/allod-storage/shares/<username> exists with 2750 <user>:allod
+			if err := ensureUserShareDir(username); err != nil {
+				return Response{Ok: false, Error: fmt.Sprintf("Failed to prepare user share dir '%s': %v", username, err)}
+			}
 			userSharePath := filepath.Join("/mnt/allod-storage/shares", username)
-			_ = os.MkdirAll(userSharePath, 0750)
-			_ = exec.Command(chmodBin, "2750", userSharePath).Run()
-			chownBin := resolveExecutable("chown", "/bin/chown", "/usr/bin/chown")
-			_ = exec.Command(chownBin, "-R", fmt.Sprintf("%s:allod", username), userSharePath).Run()
-			_ = exec.Command(chmodBin, "-R", "g+rX", userSharePath).Run()
 
 			// Ensure private share configuration in /etc/samba/smb.conf
 			smbConf := "/etc/samba/smb.conf"
@@ -2767,7 +2745,7 @@ func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
 	}
 
 	// Recursively ensure ownership and group permissions without following symlinks
-	_ = chownTreeInRoot(root, modID, ownerUID, ownerGID)
+	_ = chownTreeInRoot(root, modID, ownerUID, ownerGID, true)
 
 	if modID == "odysseus" {
 		for _, sub := range []string{"models", "local", "chroma", "data", "logs"} {
