@@ -2794,16 +2794,25 @@ func AutoHealStoragePermissions() {
 	_ = exec.Command("groupadd", "-f", "allod-data").Run()
 
 	storageRoot := getStorageBaseDir()
-	if fi, err := os.Stat(storageRoot); err == nil && fi.IsDir() {
-		_ = exec.Command("chmod", "2775", storageRoot).Run()
-		_ = exec.Command("chown", "root:allod-data", storageRoot).Run()
+	_, dataGID := lookupOwnerIDs(":allod-data")
+	if fi, err := os.Lstat(storageRoot); err == nil && fi.IsDir() {
+		if root, errRoot := os.OpenRoot(storageRoot); errRoot == nil {
+			if err := ensureDirInRoot(root, ".", 0775|os.ModeSetgid, 0, dataGID); err != nil {
+				log.Printf("[STORAGE] auto-heal root: %v", err)
+			}
+			_ = root.Close()
+		} else {
+			log.Printf("[STORAGE] open root %s: %v", storageRoot, errRoot)
+		}
 
 		for _, mod := range []string{"cloud", "photos", "backup", "media", "passwords", "search", "odysseus", "shares"} {
-			_ = PrepareModuleStorage(storageRoot, mod, false)
+			if err := PrepareModuleStorage(storageRoot, mod, false); err != nil {
+				log.Printf("[STORAGE] auto-heal module %s: %v", mod, err)
+			}
 		}
 	}
 
-	// Ensure all standard system users under /home are in allod-data and allod
+	// Ensure all standard system users under /home are in allod-data
 	if entries, err := os.ReadDir("/home"); err == nil {
 		for _, e := range entries {
 			if e.IsDir() && validNameRegex.MatchString(e.Name()) {
@@ -2813,14 +2822,19 @@ func AutoHealStoragePermissions() {
 	}
 
 	sharesDir := filepath.Join(storageRoot, "shares")
-	if fi, err := os.Stat(sharesDir); err == nil && fi.IsDir() {
-		_ = exec.Command("chmod", "2775", sharesDir).Run()
-		_ = exec.Command("chown", "root:allod-data", sharesDir).Run()
-
-		pubDir := filepath.Join(sharesDir, "public")
-		if fiPub, errP := os.Stat(pubDir); errP == nil && fiPub.IsDir() {
-			_ = exec.Command("chmod", "2775", pubDir).Run()
-			_ = exec.Command("chown", "root:allod-data", pubDir).Run()
+	if fi, err := os.Lstat(sharesDir); err == nil && fi.IsDir() {
+		if root, errRoot := os.OpenRoot(storageRoot); errRoot == nil {
+			if err := ensureDirInRoot(root, "shares", 0775|os.ModeSetgid, 0, dataGID); err != nil {
+				log.Printf("[STORAGE] auto-heal shares: %v", err)
+			}
+			if fiPub, errP := root.Lstat("shares/public"); errP == nil && fiPub.IsDir() {
+				if err := ensureDirInRoot(root, "shares/public", 0775|os.ModeSetgid, 0, dataGID); err != nil {
+					log.Printf("[STORAGE] auto-heal shares/public: %v", err)
+				}
+			}
+			_ = root.Close()
+		} else {
+			log.Printf("[STORAGE] open root %s: %v", storageRoot, errRoot)
 		}
 
 		if entries, errR := os.ReadDir(sharesDir); errR == nil {
@@ -2833,12 +2847,10 @@ func AutoHealStoragePermissions() {
 					continue
 				}
 				if validNameRegex.MatchString(uName) {
-					uShareDir := filepath.Join(sharesDir, uName)
 					addUserToAllodData(uName)
-					_ = exec.Command("chown", fmt.Sprintf("%s:allod", uName), uShareDir).Run()
-					_ = exec.Command("chmod", "2750", uShareDir).Run()
-					_ = exec.Command("chgrp", "-R", "allod", uShareDir).Run()
-					_ = exec.Command("chmod", "-R", "g+rX", uShareDir).Run()
+					if err := ensureUserShareDir(uName); err != nil {
+						log.Printf("[STORAGE] auto-heal user share %s: %v", uName, err)
+					}
 				}
 			}
 		}
