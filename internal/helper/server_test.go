@@ -1209,3 +1209,62 @@ func TestVerifyWsddChecksum(t *testing.T) {
 		t.Errorf("expected wsddURL to be pinned to release tag v0.8, got %s", wsddURL)
 	}
 }
+
+func TestIsReservedShareName(t *testing.T) {
+	for _, reserved := range []string{"global", "HOMES", "printers", "netlogon", "sysvol", "ipc$", "print$"} {
+		if !isReservedShareName(reserved) {
+			t.Errorf("isReservedShareName(%q) = false, expected true", reserved)
+		}
+	}
+	for _, allowed := range []string{"shares", "video", "public"} {
+		if isReservedShareName(allowed) {
+			t.Errorf("isReservedShareName(%q) = true, expected false", allowed)
+		}
+	}
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "smb.conf")
+	data := []byte("[global]\n   workgroup = WORKGROUP\n")
+
+	if err := writeFileAtomic(target, data, 0644); err != nil {
+		t.Fatalf("writeFileAtomic failed: %v", err)
+	}
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("content mismatch: got %q, want %q", string(got), string(data))
+	}
+
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("Stat failed: %v", err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0644 {
+		t.Errorf("perm mismatch: got %o, want 0644", fi.Mode().Perm())
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "smb.conf" {
+		t.Errorf("expected only smb.conf in dir, got %v", entries)
+	}
+}
+
+func TestSharesApplyRejectsReservedName(t *testing.T) {
+	s := &Server{}
+	res := s.processRequest(Request{
+		Action: "shares.apply",
+		Plan:   true,
+		Args:   map[string]interface{}{"name": "homes"},
+	})
+	if res.Ok {
+		t.Fatalf("shares.apply accepted reserved share name 'homes'")
+	}
+}

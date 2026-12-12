@@ -109,6 +109,50 @@ func isAllowedServiceUnit(unit string) bool {
 	return false
 }
 
+func isReservedShareName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "global", "homes", "printers", "netlogon", "sysvol", "ipc$", "print$":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	f, err := os.CreateTemp(dir, base+".tmp.*")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = f.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	cleanup = false
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 var safePathRegex = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]+$`)
 
 func isAllowedPath(p string) bool {
@@ -747,6 +791,8 @@ func (s *Server) processRequest(req Request) Response {
 		name, _ := req.Args["name"].(string)
 		if name == "" {
 			name = "shares"
+		} else if isReservedShareName(name) {
+			return Response{Ok: false, Error: "Reserved share name"}
 		} else if !validNameRegex.MatchString(name) {
 			return Response{Ok: false, Error: "Invalid share 'name'"}
 		}
@@ -757,6 +803,7 @@ func (s *Server) processRequest(req Request) Response {
 		if !isAllowedPath(path) {
 			return Response{Ok: false, Error: "Invalid 'path' (must be under /mnt/allod-storage without traversal)"}
 		}
+		path = filepath.Clean(path)
 
 		enabled := true
 		if en, ok := req.Args["enabled"].(bool); ok {
@@ -809,7 +856,9 @@ func (s *Server) processRequest(req Request) Response {
 					}
 
 					sContent = PatchSambaConfig(sContent)
-					_ = os.WriteFile(smbConf, []byte(sContent), 0644)
+					if err := writeFileAtomic(smbConf, []byte(sContent), 0644); err != nil {
+						return Response{Ok: false, Error: fmt.Sprintf("Failed to write smb.conf: %v", err)}
+					}
 					_ = exec.Command("systemctl", "restart", "smbd").Run()
 				} else {
 					_ = exec.Command("systemctl", "stop", "smbd").Run()
@@ -1037,7 +1086,9 @@ func (s *Server) processRequest(req Request) Response {
 					sContent += userSnippet
 				}
 				sContent = PatchSambaConfig(sContent)
-				_ = os.WriteFile(smbConf, []byte(sContent), 0644)
+				if err := writeFileAtomic(smbConf, []byte(sContent), 0644); err != nil {
+					return Response{Ok: false, Error: fmt.Sprintf("Failed to write smb.conf: %v", err)}
+				}
 			}
 
 			systemctlBin := resolveExecutable("systemctl", "/bin/systemctl", "/usr/bin/systemctl")
@@ -2811,7 +2862,7 @@ func AutoHealSambaConfig() error {
 	original := string(data)
 	patched := PatchSambaConfig(original)
 	if patched != original {
-		if err := os.WriteFile(smbConf, []byte(patched), 0644); err != nil {
+		if err := writeFileAtomic(smbConf, []byte(patched), 0644); err != nil {
 			return err
 		}
 		systemctlBin := resolveExecutable("systemctl", "/bin/systemctl", "/usr/bin/systemctl")
