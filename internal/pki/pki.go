@@ -124,8 +124,6 @@ func (m *Manager) EnsureRootCA() error {
 		for _, cidr := range []string{
 			"127.0.0.0/8",
 			"10.0.0.0/8",
-			"172.16.0.0/12",
-			"192.168.0.0/16",
 			"100.64.0.0/10",
 			"169.254.0.0/16",
 			"::1/128",
@@ -136,6 +134,10 @@ func (m *Manager) EnsureRootCA() error {
 				template.PermittedIPRanges = append(template.PermittedIPRanges, ipNet)
 			}
 		}
+		template.PermittedIPRanges = append(template.PermittedIPRanges,
+			&net.IPNet{IP: net.IPv4(172, 16, 0, 0).To4(), Mask: net.CIDRMask(12, 32)},
+			&net.IPNet{IP: net.IPv4(192, 168, 0, 0).To4(), Mask: net.CIDRMask(16, 32)},
+		)
 	}
 
 	caDER, err := x509.CreateCertificate(rand.Reader, template, template, &privKey.PublicKey, privKey)
