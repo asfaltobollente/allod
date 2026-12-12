@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -708,5 +709,34 @@ func TestSetupRestrictedToLocalhostOrToken(t *testing.T) {
 
 	if recValidRemote.Code != http.StatusOK {
 		t.Errorf("expected remote setup with valid token to succeed, got %d", recValidRemote.Code)
+	}
+}
+
+func TestArgonSlotsLimitConcurrency(t *testing.T) {
+	if cap(argonSlots) != 2 {
+		t.Fatalf("expected cap(argonSlots) == 2, got %d", cap(argonSlots))
+	}
+	hash, err := HashPasswordArgon2("ValidPassword123!")
+	if err != nil {
+		t.Fatalf("HashPasswordArgon2 failed: %v", err)
+	}
+
+	const workers = 6
+	results := make(chan bool, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			results <- VerifyPassword("ValidPassword123!", "", hash)
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	for ok := range results {
+		if !ok {
+			t.Errorf("concurrent VerifyPassword returned false for valid password")
+		}
 	}
 }

@@ -6094,6 +6094,9 @@ runcmd:
 		h.Set("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
 
 		path := r.URL.Path
+		if strings.HasPrefix(path, "/api/") && path != "/api/speedtest/upload" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
 
 		// CSRF defense: enforce Origin/Referer check on mutating API requests
 		if strings.HasPrefix(path, "/api/") && path != "/api/speedtest/upload" {

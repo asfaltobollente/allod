@@ -34,6 +34,14 @@ const (
 	ArgonSaltLen = 16
 )
 
+var argonSlots = make(chan struct{}, 2)
+
+func deriveArgon2Key(password, salt []byte, timeCost, memory uint32, threads uint8, keyLen uint32) []byte {
+	argonSlots <- struct{}{}
+	defer func() { <-argonSlots }()
+	return argon2.IDKey(password, salt, timeCost, memory, threads, keyLen)
+}
+
 // GenerateSalt creates a 32-byte cryptographically secure random salt.
 func GenerateSalt() ([]byte, error) {
 	salt := make([]byte, 32)
@@ -89,7 +97,7 @@ func HashPassword(password string, salt []byte) string {
 			salt = newSalt
 		}
 	}
-	hash := argon2.IDKey([]byte(password), salt, ArgonTime, ArgonMemory, ArgonThreads, ArgonKeyLen)
+	hash := deriveArgon2Key([]byte(password), salt, ArgonTime, ArgonMemory, ArgonThreads, ArgonKeyLen)
 	return fmt.Sprintf("argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version,
 		ArgonMemory,
@@ -139,7 +147,7 @@ func VerifyPassword(password, saltHex, storedHash string) bool {
 				return false
 			}
 		}
-		computedHash := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(expectedHash)))
+		computedHash := deriveArgon2Key([]byte(password), salt, time, memory, threads, uint32(len(expectedHash)))
 		return subtle.ConstantTimeCompare(computedHash, expectedHash) == 1
 	}
 
@@ -203,6 +211,13 @@ func (rl *RateLimiter) RecordFailure(ip string) {
 	defer rl.mu.Unlock()
 
 	now := time.Now()
+	if len(rl.attempts) > 10000 {
+		for k, a := range rl.attempts {
+			if now.After(a.blockedTill) && now.Sub(a.firstFailed) > rl.window {
+				delete(rl.attempts, k)
+			}
+		}
+	}
 	att, exists := rl.attempts[ip]
 	if !exists || now.Sub(att.firstFailed) > rl.window {
 		rl.attempts[ip] = &loginAttempt{
