@@ -1,12 +1,19 @@
 package pki
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPKIManagerLifecycle(t *testing.T) {
@@ -118,4 +125,117 @@ func TestPKIManagerLifecycle(t *testing.T) {
 		t.Fatalf("GetCertificate failed: %v", err)
 	}
 	_ = srvKeyPath
+}
+
+func TestNewRootCAHasNoPathLen(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pki-existing")
+	// Pre-create with overly permissive 0755 to ensure EnsureRootCA tightens to 0700.
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(dir, 0755)
+
+	mgr := NewManager(dir)
+	if err := mgr.EnsureRootCA(); err != nil {
+		t.Fatalf("EnsureRootCA failed: %v", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0700 {
+			t.Errorf("expected PKI storage dir mode 0700, got %04o", fi.Mode().Perm())
+		}
+	}
+
+	if mgr.rootCert == nil {
+		t.Fatalf("expected rootCert to be populated")
+	}
+	if !mgr.rootCert.IsCA || !mgr.rootCert.BasicConstraintsValid {
+		t.Fatalf("expected valid CA basic constraints")
+	}
+	if mgr.rootCert.MaxPathLen != 0 || !mgr.rootCert.MaxPathLenZero {
+		t.Fatalf("expected MaxPathLen=0 and MaxPathLenZero=true, got MaxPathLen=%d, MaxPathLenZero=%v", mgr.rootCert.MaxPathLen, mgr.rootCert.MaxPathLenZero)
+	}
+
+	// Verify an intermediate CA signed by this Root CA is rejected during path validation.
+	interKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "Allod Unauthorized Sub-CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	interDER, err := x509.CreateCertificate(rand.Reader, interTmpl, mgr.rootCert, &interKey.PublicKey, mgr.rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interCert, err := x509.ParseCertificate(interDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(3),
+		Subject:      pkix.Name{CommonName: "evil.example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"evil.example.com"},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, interCert, &leafKey.PublicKey, interKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCert, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots := x509.NewCertPool()
+	roots.AddCert(mgr.rootCert)
+	interPool := x509.NewCertPool()
+	interPool.AddCert(interCert)
+	if _, err := leafCert.Verify(x509.VerifyOptions{
+		Roots:         roots,
+		Intermediates: interPool,
+	}); err == nil {
+		t.Fatalf("expected chain through intermediate CA to fail due to pathlen=0 constraint")
+	}
+
+	// Verify re-opening existing CA still tightens directory permissions to 0700.
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(dir, 0755)
+		mgrReload := NewManager(dir)
+		if err := mgrReload.EnsureRootCA(); err != nil {
+			t.Fatalf("reload EnsureRootCA failed: %v", err)
+		}
+		if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm() != 0700 {
+			t.Errorf("expected existing PKI storage dir tightened to 0700 on reload, got %04o", fi.Mode().Perm())
+		}
+	}
+
+	// Verify ALLOD_PKI_NAME_CONSTRAINTS=1 adds name constraints on newly generated CA.
+	t.Setenv("ALLOD_PKI_NAME_CONSTRAINTS", "1")
+	ncDir := filepath.Join(t.TempDir(), "pki-nc")
+	ncMgr := NewManager(ncDir)
+	if err := ncMgr.EnsureRootCA(); err != nil {
+		t.Fatalf("EnsureRootCA with name constraints failed: %v", err)
+	}
+	if !ncMgr.rootCert.PermittedDNSDomainsCritical || len(ncMgr.rootCert.PermittedDNSDomains) == 0 || len(ncMgr.rootCert.PermittedIPRanges) == 0 {
+		t.Errorf("expected PermittedDNSDomains and PermittedIPRanges when ALLOD_PKI_NAME_CONSTRAINTS=1")
+	}
 }

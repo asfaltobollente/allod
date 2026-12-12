@@ -53,9 +53,10 @@ func (m *Manager) EnsureRootCA() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if err := os.MkdirAll(m.cfg.StorageDir, 0755); err != nil {
+	if err := os.MkdirAll(m.cfg.StorageDir, 0700); err != nil {
 		return fmt.Errorf("failed to create PKI storage dir %s: %w", m.cfg.StorageDir, err)
 	}
+	_ = os.Chmod(m.cfg.StorageDir, 0700)
 
 	caCertPath := filepath.Join(m.cfg.StorageDir, "allod-root-ca.crt")
 	caKeyPath := filepath.Join(m.cfg.StorageDir, "allod-root-ca.key")
@@ -63,6 +64,7 @@ func (m *Manager) EnsureRootCA() error {
 	// Try loading existing Root CA
 	if certBytes, err := os.ReadFile(caCertPath); err == nil {
 		if keyBytes, errK := os.ReadFile(caKeyPath); errK == nil {
+			_ = os.Chmod(caKeyPath, 0600)
 			blockCert, _ := pem.Decode(certBytes)
 			blockKey, _ := pem.Decode(keyBytes)
 			if blockCert != nil && blockKey != nil {
@@ -107,8 +109,33 @@ func (m *Manager) EnsureRootCA() error {
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
-		MaxPathLenZero:        false,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
 		SubjectKeyId:          rootSKID,
+	}
+
+	if strings.TrimSpace(os.Getenv("ALLOD_PKI_NAME_CONSTRAINTS")) == "1" {
+		template.PermittedDNSDomainsCritical = true
+		dnsConstraints := []string{"localhost", ".local", "allod.local", ".allod.local"}
+		if hostname, errH := os.Hostname(); errH == nil && hostname != "" {
+			dnsConstraints = append(dnsConstraints, hostname)
+		}
+		template.PermittedDNSDomains = dnsConstraints
+		for _, cidr := range []string{
+			"127.0.0.0/8",
+			"10.0.0.0/8",
+			"172.16.0.0/12",
+			"192.168.0.0/16",
+			"100.64.0.0/10",
+			"169.254.0.0/16",
+			"::1/128",
+			"fc00::/7",
+			"fe80::/10",
+		} {
+			if _, ipNet, errNet := net.ParseCIDR(cidr); errNet == nil {
+				template.PermittedIPRanges = append(template.PermittedIPRanges, ipNet)
+			}
+		}
 	}
 
 	caDER, err := x509.CreateCertificate(rand.Reader, template, template, &privKey.PublicKey, privKey)
