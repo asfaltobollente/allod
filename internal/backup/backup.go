@@ -81,6 +81,7 @@ type Status struct {
 	TotalSnapshots    int        `json:"total_snapshots"`
 	Snapshots         []Snapshot `json:"snapshots"`
 	EncryptionMode    string     `json:"encryption_mode"`
+	KeyExported       bool       `json:"key_exported"`
 	HasRestic         bool       `json:"has_restic"`
 	CLIUpdateOneliner string     `json:"cli_update_oneliner,omitempty"`
 	PrimaryMeshIP     string     `json:"primary_mesh_ip,omitempty"`
@@ -220,6 +221,7 @@ func (e *Engine) GetStatus(ctx context.Context) (*Status, error) {
 	}
 	lastErr, _ := st.GetMeta("backup_last_error")
 	lastSnap, _ := st.GetMeta("backup_last_snapshot")
+	keyExportedAt, _ := st.GetMeta("backup_key_exported_at")
 
 	var selectedPaths []string
 	selPathsJSON, _ := st.GetMeta("backup_selected_paths")
@@ -252,6 +254,7 @@ func (e *Engine) GetStatus(ctx context.Context) (*Status, error) {
 		RemotePort:      vPort,
 		SelectedPaths:   selectedPaths,
 		EncryptionMode:  "Zero-Knowledge AES-256 (Append-Only)",
+		KeyExported:     strings.TrimSpace(keyExportedAt) != "",
 		HasRestic:       hasRestic,
 		Snapshots:       []Snapshot{},
 	}

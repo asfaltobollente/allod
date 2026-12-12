@@ -7439,6 +7439,21 @@ async function loadBackupLiveStatus(force = false) {
       totalSnapsMeta.textContent = d.total_snapshots !== undefined ? d.total_snapshots : (d.snapshots ? d.snapshots.length : 0);
     }
 
+    // 1b. Recovery Key Export Warning Banner
+    const keyBannerAnchor = document.getElementById('backup-error-banner');
+    let keyWarnBanner = document.getElementById('backup-key-warning-banner');
+    if (!keyWarnBanner && keyBannerAnchor && keyBannerAnchor.parentNode) {
+      keyWarnBanner = document.createElement('div');
+      keyWarnBanner.id = 'backup-key-warning-banner';
+      keyWarnBanner.className = 'alert-banner alert-warning hidden';
+      keyWarnBanner.style.marginBottom = '12px';
+      keyWarnBanner.textContent = '⚠️ Chiave di ripristino non ancora salvata. Sul server esegui: allod backup key show — e conservala fuori da questo nodo. Senza questa chiave i backup remoti non sono recuperabili.';
+      keyBannerAnchor.parentNode.insertBefore(keyWarnBanner, keyBannerAnchor.nextSibling);
+    }
+    if (keyWarnBanner) {
+      keyWarnBanner.classList.toggle('hidden', d.key_exported !== false);
+    }
+
     // 2. Active Run Banner & Pill Status
     if (d.is_running) {
       if (pill) {

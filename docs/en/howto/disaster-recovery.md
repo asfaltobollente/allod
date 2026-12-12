@@ -12,14 +12,23 @@ When your node backs up to Marco or Sara, the remote rest-server runs with `--ap
 
 ## 2. Restore Steps on a New Node
 
+### Before disaster strikes: save your recovery key
+Your restic repository password is generated automatically and stored only in `state.db` on the node. Export and store it offline **before** any hardware failure:
+
+```bash
+allod backup key show
+```
+
 ### Step 1: Set up a replacement node
 Follow the [Tutorial: First Node](../tutorial/first-node.md) on new hardware.
 
 ### Step 2: Connect to your peer's rest-server
-Export your backup encryption password and connect to your friend's node over the mesh:
+Restore your saved recovery key into the replacement node's state database (or export it directly in your shell) and connect to your friend's node over the mesh:
 
 ```bash
-export RESTIC_PASSWORD="<your-secret-password>"
+allod backup key set <key>
+# Or for manual CLI restore:
+export RESTIC_PASSWORD="<key>"
 export RESTIC_REPOSITORY="rest:http://100.64.0.2:8000/"
 ```
 
