@@ -42,6 +42,7 @@ import (
 var webFS embed.FS
 
 var validTriadUserRegex = regexp.MustCompile(`^[a-z0-9_.-]+$`)
+var validVaultMeshHostRegex = regexp.MustCompile(`^(100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[fd[0-9a-fA-F:]+\])(:[0-9]{1,5})?$`)
 var globalBackupEngine = backup.NewEngine(dbPath, "config.yaml", "ring.yaml")
 
 func getGitVersionBuildArgs() []string {
@@ -5524,8 +5525,8 @@ runcmd:
 		// Always use the WireGuard Mesh IP for remote VMs, never LAN or mDNS names
 		meshIP := getPrimaryMeshIP()
 		primaryHost := meshIP + ":8080"
-		// If request came over WireGuard mesh IP, preserve exact host:port
-		if r.Host != "" && (strings.HasPrefix(r.Host, "100.") || strings.HasPrefix(r.Host, "[fd")) {
+		// If request came over WireGuard mesh IP, preserve exact validated host:port
+		if validVaultMeshHostRegex.MatchString(r.Host) {
 			primaryHost = r.Host
 		}
 
