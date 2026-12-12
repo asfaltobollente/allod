@@ -1338,7 +1338,13 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		var input state.SentinelConfigRecord
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "JSON non valido: " + err.Error()})
+			return
+		}
+		if err := validateSentinelConfig(&input); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Configurazione non valida: " + err.Error()})
 			return
 		}
 
@@ -1613,21 +1619,37 @@ func main() {
 			}
 		}
 
-		allodHost := r.Host
-		if allodHost == "" {
+		allodHost := strings.TrimSpace(r.Host)
+		if allodHost != "" {
+			if !isValidWatchHost(allodHost) {
+				http.Error(w, "Header Host non valido", http.StatusBadRequest)
+				return
+			}
+		} else {
 			meshIP := getLocalNetBirdIP()
 			if meshIP == "" {
 				meshIP = "127.0.0.1"
 			}
 			allodHost = meshIP + ":8080"
+			if !isValidWatchHost(allodHost) {
+				http.Error(w, "Host locale non valido", http.StatusBadRequest)
+				return
+			}
+		}
+
+		if err := validateSentinelConfig(cfg); err != nil {
+			http.Error(w, "Configurazione sentinella non valida: "+err.Error(), http.StatusBadRequest)
+			return
 		}
 
 		nodeName := "allod-node"
 		if c, _ := config.LoadConfig(getConfigPath()); c != nil && c.Node.Name != "" {
 			nodeName = c.Node.Name
 		}
+		nodeName = sanitizeWatchNodeName(nodeName)
 
 		tgEnabled := cfg.TelegramBotToken != "" && cfg.TelegramChatID != ""
+		telegramTestBlock := buildWatchTelegramTestBlock(tgEnabled)
 
 		mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
 		if mode == "" {
@@ -1759,11 +1781,7 @@ echo "=========================================================="
 echo ""
 
 # 7. Notifica Telegram
-if [ -n "%s" ] && [ -n "%s" ]; then
-  echo "💬 Invio messaggio di conferma su Telegram..."
-  /usr/local/bin/allod-watch test-telegram -c /etc/allod/watch.yaml || true
-fi
-`,
+%s`,
 				allodHost,
 				allodHost,
 				vpsPort,
@@ -1777,8 +1795,7 @@ fi
 				vpsPort,
 				vpsPort,
 				vpsPort,
-				cfg.TelegramBotToken,
-				cfg.TelegramChatID,
+				telegramTestBlock,
 			)
 			w.Write([]byte(script))
 			return
@@ -1894,11 +1911,7 @@ echo "=========================================================="
 echo ""
 
 # 6. Notifica Telegram
-if [ -n "%s" ] && [ -n "%s" ]; then
-  echo "💬 Invio messaggio di conferma su Telegram..."
-  /usr/local/bin/allod-watch test-telegram -c /etc/allod/watch.yaml || true
-fi
-`,
+%s`,
 			allodHost,
 			allodHost,
 			allodHost,
@@ -1910,8 +1923,7 @@ fi
 			cfg.TelegramChatID,
 			cfg.WeatherCity,
 			cfg.DigestTime,
-			cfg.TelegramBotToken,
-			cfg.TelegramChatID,
+			telegramTestBlock,
 		)
 
 		w.Write([]byte(script))
