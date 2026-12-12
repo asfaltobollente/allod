@@ -109,9 +109,11 @@ func isAllowedServiceUnit(unit string) bool {
 	return false
 }
 
+var safePathRegex = regexp.MustCompile(`^/[A-Za-z0-9._+@/-]+$`)
+
 func isAllowedPath(p string) bool {
-	if p == "" {
-		return true
+	if !safePathRegex.MatchString(p) {
+		return false
 	}
 	clean := filepath.Clean(p)
 	if strings.Contains(clean, "..") {
