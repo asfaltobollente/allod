@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -926,29 +927,32 @@ func (s *Server) handle(conn net.Conn) {
 		checker = defaultPeerCredCheckerInstance()
 	}
 
-	uid, allowed, credErr := checker.CheckPeer(conn)
-
-	decoder := json.NewDecoder(conn)
 	encoder := json.NewEncoder(conn)
+
+	uid, allowed, credErr := checker.CheckPeer(conn)
+	if credErr != nil || !allowed {
+		log.Printf("[SECURITY] Rejected helper request: caller UID %d is not in group allod (error: %v)", uid, credErr)
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = encoder.Encode(Response{Ok: false, Error: "caller not in group allod"})
+		return
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	decoder := json.NewDecoder(io.LimitReader(conn, 1<<20))
 
 	var req Request
 	if err := decoder.Decode(&req); err != nil {
-		encoder.Encode(Response{Ok: false, Error: "Invalid JSON format"})
+		_ = encoder.Encode(Response{Ok: false, Error: "Invalid JSON format"})
 		return
 	}
-
-	if credErr != nil || !allowed {
-		log.Printf("[SECURITY] Rejected helper request: caller UID %d is not in group allod (action: %s, error: %v)", uid, req.Action, credErr)
-		encoder.Encode(Response{Ok: false, Error: "caller not in group allod"})
-		return
-	}
+	_ = conn.SetReadDeadline(time.Time{})
 
 	req.callerUID = uid
 	res := s.processRequest(req)
 	argsHash := hashArgs(req.Args)
 	log.Printf("[AUDIT] time=%s uid=%d action=%s args_hash=%s ok=%v applied=%v",
 		time.Now().UTC().Format(time.RFC3339), uid, req.Action, argsHash, res.Ok, res.Applied)
-	encoder.Encode(res)
+	_ = encoder.Encode(res)
 }
 
 func (s *Server) processRequest(req Request) Response {

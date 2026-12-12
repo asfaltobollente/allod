@@ -253,10 +253,13 @@ func TestHelperCallerUIDUnauthorized(t *testing.T) {
 		Plan:   true,
 		Args:   map[string]interface{}{"name": "shares", "path": "/data"},
 	}
-	if err := json.NewEncoder(clientConn).Encode(req); err != nil {
-		t.Fatalf("failed to encode request: %v", err)
-	}
+	// Encode asynchronously on unbuffered net.Pipe because the server rejects
+	// unauthorized peers immediately before reading the request body.
+	go func() {
+		_ = json.NewEncoder(clientConn).Encode(req)
+	}()
 
+	_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var res Response
 	if err := json.NewDecoder(clientConn).Decode(&res); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
@@ -286,10 +289,13 @@ func TestHelperCallerUIDAuthorized(t *testing.T) {
 		Plan:   true,
 		Args:   map[string]interface{}{"name": "shares", "path": "/data"},
 	}
-	if err := json.NewEncoder(clientConn).Encode(req); err != nil {
-		t.Fatalf("failed to encode request: %v", err)
-	}
+	// Encode asynchronously on unbuffered net.Pipe because the server rejects
+	// unauthorized peers immediately before reading the request body.
+	go func() {
+		_ = json.NewEncoder(clientConn).Encode(req)
+	}()
 
+	_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var res Response
 	if err := json.NewDecoder(clientConn).Decode(&res); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
@@ -1557,5 +1563,30 @@ func TestDefaultDataOwnerPrefersEnv(t *testing.T) {
 	t.Setenv("ALLOD_USER", cur.Username)
 	if got := defaultDataOwner(); got != cur.Username {
 		t.Fatalf("defaultDataOwner() = %q, want %q", got, cur.Username)
+	}
+}
+
+type denyPeerCredChecker struct {
+	uid uint32
+}
+
+func (c denyPeerCredChecker) CheckPeer(net.Conn) (uint32, bool, error) {
+	return c.uid, false, nil
+}
+
+func TestHelperRejectsUnauthorizedPeerBeforeReading(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	s := &Server{CredChecker: denyPeerCredChecker{uid: 9999}}
+	go s.handle(c1)
+
+	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var res Response
+	if err := json.NewDecoder(c2).Decode(&res); err != nil {
+		t.Fatalf("expected immediate error response without sending request, got read err: %v", err)
+	}
+	if res.Ok || !strings.Contains(res.Error, "caller not in group allod") {
+		t.Fatalf("unexpected response: %+v", res)
 	}
 }
