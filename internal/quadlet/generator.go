@@ -112,13 +112,6 @@ func GetInternalPort(externalPort int) int {
 	return externalPort + 20000
 }
 
-// EnsureModuleSecret ensures that <storage>/<module>/secrets/<key>.env exists with mode 0640 (dir 0750).
-// If it does not exist, but existing DB data exists, it migrates using legacy credentials.
-// Otherwise it generates a 32-character random alphanumeric secret.
-func EnsureModuleSecret(module, key, legacyValue string) error {
-	return ensureModuleSecret(module, key, legacyValue)
-}
-
 func formatChmodMode(perm os.FileMode) string {
 	mode := perm.Perm()
 	if perm&os.ModeSetgid != 0 {
@@ -752,18 +745,6 @@ func generateService(modID string, m *manifest.Manifest, level manifest.Level) s
 	sb.WriteString("WantedBy=default.target\n")
 
 	return sb.String()
-}
-
-// GenerateContainer is the legacy single-file API kept for backward compatibility.
-func GenerateContainer(modID string, m *manifest.Manifest, levelName string) (string, error) {
-	res, err := Generate(modID, m, levelName)
-	if err != nil {
-		return "", err
-	}
-	for _, content := range res.Files {
-		return content, nil
-	}
-	return "", nil
 }
 
 // GetRunningContainers returns a set of container names currently running in rootless Podman.

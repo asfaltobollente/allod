@@ -11,17 +11,11 @@ type CommandRunner interface {
 	CreateUser(username string) error
 	DeleteUser(username string) error
 	SetSambaPassword(username, password string) error
-	VerifySambaPassword(username, password string) (bool, error)
-	AddSambaUser(username string) error
 	DeleteSambaUser(username string) error
-	ApplyShare(name, path string) error
 	BindPhotos(username string, enabled bool) error
-	RestartService(unit string) error
 	InitStorage(mode string, disks []string, mountPoint, user string, confirmWipe bool) error
 	StorageDiagnostics(mountPoint string) (string, error)
 	ScanDatasets(storageRoot string, validUsers, selectedPaths []string, remoteQuotaGB int) (string, error)
-	SnapshotCreate(subvol, name string) error
-	SnapshotPrune(subvol string, keep int) (string, error)
 	SmartRead(disk string) (*SmartReport, error)
 }
 
@@ -66,33 +60,6 @@ func (c *Client) SetSambaPassword(username, password string) error {
 	return nil
 }
 
-// VerifySambaPassword verifies if a given password matches the user's password in Samba.
-func (c *Client) VerifySambaPassword(username, password string) (bool, error) {
-	res, err := c.Execute("shares.verify_password", map[string]interface{}{
-		"username": username,
-		"password": password,
-	}, false)
-	if err != nil {
-		return false, fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return false, fmt.Errorf("helper error verifying samba password for %s: %s", username, res.Error)
-	}
-	return res.Output == "valid", nil
-}
-
-// AddSambaUser registers a user with the Samba password database.
-func (c *Client) AddSambaUser(username string) error {
-	res, err := c.Execute("shares.user_add", map[string]interface{}{"username": username}, false)
-	if err != nil {
-		return fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return fmt.Errorf("helper error adding samba user %s: %s", username, res.Error)
-	}
-	return nil
-}
-
 // DeleteSambaUser removes a user from the Samba password database.
 func (c *Client) DeleteSambaUser(username string) error {
 	res, err := c.Execute("shares.user_del", map[string]interface{}{"username": username}, false)
@@ -101,21 +68,6 @@ func (c *Client) DeleteSambaUser(username string) error {
 	}
 	if !res.Ok {
 		return fmt.Errorf("helper error deleting samba user %s: %s", username, res.Error)
-	}
-	return nil
-}
-
-// ApplyShare configures permissions and directories for a shared path.
-func (c *Client) ApplyShare(name, path string) error {
-	res, err := c.Execute("shares.apply", map[string]interface{}{
-		"name": name,
-		"path": path,
-	}, false)
-	if err != nil {
-		return fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return fmt.Errorf("helper error applying share %s: %s", name, res.Error)
 	}
 	return nil
 }
@@ -131,18 +83,6 @@ func (c *Client) BindPhotos(username string, enabled bool) error {
 	}
 	if !res.Ok {
 		return fmt.Errorf("helper error binding photos for %s: %s", username, res.Error)
-	}
-	return nil
-}
-
-// RestartService requests the helper to restart a privileged systemd unit.
-func (c *Client) RestartService(unit string) error {
-	res, err := c.Execute("service.restart", map[string]interface{}{"unit": unit}, false)
-	if err != nil {
-		return fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return fmt.Errorf("helper error restarting %s: %s", unit, res.Error)
 	}
 	return nil
 }
@@ -173,40 +113,6 @@ func (c *Client) StorageDiagnostics(mountPoint string) (string, error) {
 	}
 	if !res.Ok {
 		return "", fmt.Errorf("helper error retrieving storage diagnostics: %s", res.Error)
-	}
-	return res.Output, nil
-}
-
-// SnapshotCreate takes an instant read-only Btrfs snapshot of a subvolume.
-func (c *Client) SnapshotCreate(subvol, name string) error {
-	res, err := c.Execute("snapshots.create", map[string]interface{}{
-		"subvol": subvol,
-		"name":   name,
-	}, false)
-	if err != nil {
-		return fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return fmt.Errorf("helper error creating snapshot: %s", res.Error)
-	}
-	return nil
-}
-
-// SnapshotPrune removes old Btrfs snapshots beyond retention count.
-func (c *Client) SnapshotPrune(subvol string, keep int) (string, error) {
-	args := map[string]interface{}{}
-	if subvol != "" {
-		args["subvolume"] = subvol
-	}
-	if keep > 0 {
-		args["keep"] = keep
-	}
-	res, err := c.Execute("snapshots.prune", args, false)
-	if err != nil {
-		return "", fmt.Errorf("helper connection error: %w", err)
-	}
-	if !res.Ok {
-		return "", fmt.Errorf("helper error pruning snapshots: %s", res.Error)
 	}
 	return res.Output, nil
 }

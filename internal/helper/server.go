@@ -341,11 +341,6 @@ var validHostnameRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?
 var validDomainLabelRegex = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 var validSetupKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
 
-func isValidHostname(h string) bool {
-	clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), ".local"))
-	return validHostnameRegex.MatchString(clean)
-}
-
 func isValidDomainOrURL(val string) bool {
 	if val == "" || len(val) > 255 {
 		return false
@@ -840,7 +835,7 @@ func (c *Client) Execute(action string, args map[string]interface{}, plan bool) 
 	defer conn.Close()
 
 	timeout := 15 * time.Second
-	if action == "network.install_native" || action == "storage.init" || action == "system.update" {
+	if action == "network.install_native" || action == "storage.init" {
 		timeout = 60 * time.Second
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -3655,10 +3650,6 @@ func countMediaFiles(dir string) int {
 	return count
 }
 
-func dirHasPhotosOrFiles(dir string) bool {
-	return countMediaFiles(dir) > 0
-}
-
 type immichDbUser struct {
 	id    string
 	email string
@@ -3739,11 +3730,6 @@ func queryImmichUserUUID(username string) (uuid string, dbQueried bool) {
 		return parseImmichUserUUID(string(out), username), true
 	}
 	return "", false
-}
-
-func getImmichUserUUIDFromDB(username string) string {
-	uuid, _ := queryImmichUserUUID(username)
-	return uuid
 }
 
 func countShareUserDirs(baseShares string) int {

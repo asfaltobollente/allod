@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -460,11 +459,6 @@ func (w *Watcher) CheckDeadManTimeout() {
 			}
 		}
 	}
-}
-
-// StartReceiver launches the HTTP heartbeat receiver server and background dead man's watchdog ticker.
-func (w *Watcher) StartReceiver(port int, secretToken string) (*http.Server, error) {
-	return w.StartReceiverOn(os.Getenv("IP"), port, secretToken)
 }
 
 func (w *Watcher) receiverHandler() http.Handler {
