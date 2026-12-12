@@ -4051,30 +4051,53 @@ WantedBy=default.target
 			return
 		}
 		req.Username = strings.ToLower(strings.TrimSpace(req.Username))
+		if !validTriadUserRegex.MatchString(req.Username) {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Nome utente non valido"})
+			return
+		}
 
 		client := helper.Client{SocketPath: "/run/allod/helper.sock"}
 		// 1. Unbind photos
 		_ = client.BindPhotos(req.Username, false)
 
-		// 2. Delete member and lock auto-import
+		// 2. Remove user from Samba via helper (must succeed before DB/dir cleanup)
+		if err := client.DeleteSambaUser(req.Username); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(PanelResponse{
+				Status:  "error",
+				Message: fmt.Sprintf("Rimozione Samba fallita: %v", err),
+			})
+			return
+		}
+
+		// 3. Remove Linux family user (non-fatal warning if helper fails)
+		var warn string
+		if err := client.DeleteUser(req.Username); err != nil {
+			warn = fmt.Sprintf(" (avviso utente Linux: %v)", err)
+		}
+
+		// 4. Delete member, revoke sessions, and lock auto-import
 		st, err := state.Open(dbPath)
 		if err == nil {
 			_ = st.DeleteFamilyMember(req.Username)
+			_ = st.DeleteSessionsForUser("family", req.Username)
 			_ = st.SetMeta("family_shares_imported", "true")
 			st.Close()
 		}
 
-		// 3. Rename user shares directory to avoid re-detection
+		// 5. Rename user shares directory to avoid re-detection
 		baseDir := quadlet.ResolvedStorageBaseDir()
 		userShareDir := filepath.Join(baseDir, "shares", req.Username)
 		_ = os.Rename(userShareDir, userShareDir+".deleted."+time.Now().Format("20060102150405"))
 
-		// 4. Remove user from Samba via helper
-		_ = client.DeleteSambaUser(req.Username)
-
+		msg := fmt.Sprintf("Membro della famiglia '%s' rimosso con successo.", req.Username)
+		if warn != "" {
+			msg += warn
+		}
 		json.NewEncoder(w).Encode(PanelResponse{
 			Status:  "ok",
-			Message: fmt.Sprintf("Membro della famiglia '%s' rimosso con successo.", req.Username),
+			Message: msg,
 		})
 	})
 
