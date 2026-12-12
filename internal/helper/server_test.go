@@ -1268,3 +1268,49 @@ func TestSharesApplyRejectsReservedName(t *testing.T) {
 		t.Fatalf("shares.apply accepted reserved share name 'homes'")
 	}
 }
+
+func TestIsReservedAccountName(t *testing.T) {
+	for _, reserved := range []string{"root", "ROOT", "www-data", "sshd", "shares", "homes", "public", "photos", "media"} {
+		if !isReservedAccountName(reserved) {
+			t.Errorf("isReservedAccountName(%q) = false, expected true", reserved)
+		}
+	}
+	for _, okName := range []string{"mario", "alice", "family1"} {
+		if isReservedAccountName(okName) {
+			t.Errorf("isReservedAccountName(%q) = true, expected false", okName)
+		}
+	}
+}
+
+func TestIsSystemAccountIn(t *testing.T) {
+	passwd := strings.Join([]string{
+		"root:x:0:0::/root:/bin/bash",
+		"www-data:x:33:33::/var/www:/usr/sbin/nologin",
+		"mario:x:1001:1001::/home/mario:/usr/sbin/nologin",
+	}, "\n")
+
+	if !isSystemAccountIn(passwd, "root") {
+		t.Errorf("expected root to be a system account")
+	}
+	if !isSystemAccountIn(passwd, "www-data") {
+		t.Errorf("expected www-data to be a system account")
+	}
+	if isSystemAccountIn(passwd, "mario") {
+		t.Errorf("expected mario (uid 1001) NOT to be a system account")
+	}
+	if isSystemAccountIn(passwd, "nonexistent") {
+		t.Errorf("expected nonexistent NOT to be a system account")
+	}
+}
+
+func TestUsersCreateRejectsRoot(t *testing.T) {
+	s := &Server{}
+	res := s.processRequest(Request{
+		Action: "users.create",
+		Plan:   true,
+		Args:   map[string]interface{}{"username": "root"},
+	})
+	if res.Ok {
+		t.Fatalf("users.create accepted reserved account 'root'")
+	}
+}

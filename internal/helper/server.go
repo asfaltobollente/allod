@@ -118,6 +118,47 @@ func isReservedShareName(name string) bool {
 	}
 }
 
+func isReservedAccountName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "root", "daemon", "bin", "sys", "nobody", "www-data", "sshd", "public", "photos", "media", "shares", "global", "homes", "printers":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSystemAccountIn(passwdContent, name string) bool {
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return false
+	}
+	for _, line := range strings.Split(passwdContent, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) < 3 {
+			continue
+		}
+		if strings.EqualFold(parts[0], target) {
+			uid, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+			if err == nil && uid < 1000 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isSystemAccount(name string) bool {
+	data, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return false
+	}
+	return isSystemAccountIn(string(data), name)
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
@@ -1015,6 +1056,9 @@ func (s *Server) processRequest(req Request) Response {
 		if !ok || !validNameRegex.MatchString(username) {
 			return Response{Ok: false, Error: "Invalid or missing 'username'"}
 		}
+		if isReservedAccountName(username) || isSystemAccount(username) {
+			return Response{Ok: false, Error: "Username not allowed (reserved or system account)"}
+		}
 		if !req.Plan {
 			if err := ensureLinuxUser(username); err != nil {
 				return Response{Ok: false, Error: fmt.Sprintf("Failed to create Linux user '%s': %v", username, err)}
@@ -1035,6 +1079,9 @@ func (s *Server) processRequest(req Request) Response {
 		username, ok := req.Args["username"].(string)
 		if !ok || !validNameRegex.MatchString(username) {
 			return Response{Ok: false, Error: "Invalid or missing 'username'"}
+		}
+		if isReservedAccountName(username) || isSystemAccount(username) {
+			return Response{Ok: false, Error: "Username not allowed (reserved or system account)"}
 		}
 		password, _ := req.Args["password"].(string)
 		if password == "" {
