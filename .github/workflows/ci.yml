@@ -40,6 +40,13 @@ jobs:
       - name: Go Vet
         run: go vet ./...
 
+      - name: Staticcheck
+        continue-on-error: true
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+      - name: Govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
       - name: Run Unit Tests with Race Detector
         run: go test -v -race ./...
 
