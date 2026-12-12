@@ -1491,3 +1491,17 @@ func TestSharesUserDelRejectsReserved(t *testing.T) {
 		t.Fatalf("shares.user_del accepted reserved name 'shares'")
 	}
 }
+
+func TestPrepareModuleCleanRefusedForBackupFromNonRoot(t *testing.T) {
+	s := &Server{}
+	for _, mod := range []string{"backup", "shares"} {
+		res := s.processRequest(Request{
+			Action:    "storage.prepare_module",
+			Args:      map[string]interface{}{"module": mod, "clean": true},
+			callerUID: 1000,
+		})
+		if res.Ok {
+			t.Fatalf("expected non-root clean purge of %q to be refused", mod)
+		}
+	}
+}

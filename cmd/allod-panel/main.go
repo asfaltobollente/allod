@@ -4833,6 +4833,14 @@ WantedBy=default.target
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Modulo non valido o non consentito"})
 			return
 		}
+		if req.Module == "backup" || req.Module == "shares" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{
+				Status:  "error",
+				Message: fmt.Sprintf("Il purge di '%s' dal pannello è disabilitato per sicurezza. Esegui da terminale: sudo allod purge %s", req.Module, req.Module),
+			})
+			return
+		}
 
 		modID := req.Module
 

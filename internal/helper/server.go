@@ -794,9 +794,10 @@ func ensureLinuxUser(username string) error {
 }
 
 type Request struct {
-	Action string                 `json:"action"`
-	Plan   bool                   `json:"plan"`
-	Args   map[string]interface{} `json:"args"`
+	Action    string                 `json:"action"`
+	Plan      bool                   `json:"plan"`
+	Args      map[string]interface{} `json:"args"`
+	callerUID uint32
 }
 
 type Response struct {
@@ -941,6 +942,7 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 
+	req.callerUID = uid
 	res := s.processRequest(req)
 	argsHash := hashArgs(req.Args)
 	log.Printf("[AUDIT] time=%s uid=%d action=%s args_hash=%s ok=%v applied=%v",
@@ -1562,6 +1564,9 @@ func (s *Server) processRequest(req Request) Response {
 			return Response{Ok: false, Error: "Missing or invalid 'module' argument"}
 		}
 		clean, _ := req.Args["clean"].(bool)
+		if clean && (modID == "backup" || modID == "shares") && req.callerUID != 0 {
+			return Response{Ok: false, Error: "purge of '" + modID + "' is only allowed from a root terminal: sudo allod purge " + modID}
+		}
 		storageRoot := getStorageBaseDir()
 		if err := PrepareModuleStorage(storageRoot, modID, clean); err != nil {
 			return Response{Ok: false, Error: fmt.Sprintf("Failed to prepare storage for module %s: %v", modID, err)}
