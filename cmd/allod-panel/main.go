@@ -44,6 +44,27 @@ var webFS embed.FS
 
 var validTriadUserRegex = regexp.MustCompile(`^[a-z0-9_.-]+$`)
 var validVaultMeshHostRegex = regexp.MustCompile(`^(100\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[fd[0-9a-fA-F:]+\])(:[0-9]{1,5})?$`)
+var validModuleTagRegex = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// requireValidModule rejects unknown or path-traversal module names with HTTP 400.
+func requireValidModule(w http.ResponseWriter, mod string) bool {
+	if !manifest.IsValidModule(mod) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Modulo non valido o non consentito"})
+		return false
+	}
+	return true
+}
+
+// requireValidModuleTag rejects non-empty image tags outside the allowed character set with HTTP 400.
+func requireValidModuleTag(w http.ResponseWriter, tag string) bool {
+	if tag != "" && !validModuleTagRegex.MatchString(tag) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Tag modulo non valido"})
+		return false
+	}
+	return true
+}
 var globalBackupEngine = backup.NewEngine(dbPath, "config.yaml", "ring.yaml")
 
 func getGitVersionBuildArgs() []string {
@@ -2228,6 +2249,9 @@ fi
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Invalid JSON"})
 			return
 		}
+		if !requireValidModule(w, req.Module) {
+			return
+		}
 
 		// Auto-generate Quadlets if missing or needed
 		cfgPath := getConfigPath()
@@ -2245,6 +2269,11 @@ fi
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: fmt.Sprintf("Manifest non trovato per '%s' in %s: %v", req.Module, mPath, err)})
+			return
+		}
+		if m.ID != req.Module {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Modulo non valido o non consentito"})
 			return
 		}
 
@@ -2409,6 +2438,9 @@ fi
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Module == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Invalid JSON"})
+			return
+		}
+		if !requireValidModule(w, req.Module) {
 			return
 		}
 
@@ -2903,6 +2935,9 @@ fi
 				continue
 			}
 			modID := entry.Name()
+			if !manifest.IsValidModule(modID) {
+				continue
+			}
 			curLevel := modConfigs[modID]
 			if curLevel == "" {
 				curLevel = "off"
@@ -4420,6 +4455,9 @@ WantedBy=default.target
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Missing module query parameter"})
 			return
 		}
+		if !requireValidModule(w, modName) {
+			return
+		}
 
 		var statusOut, logsOut []byte
 		if modName == "shares" {
@@ -4556,6 +4594,13 @@ WantedBy=default.target
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Parametri non validi"})
 			return
 		}
+		if !requireValidModule(w, req.Module) {
+			return
+		}
+		target := strings.TrimSpace(req.Target)
+		if !requireValidModuleTag(w, target) {
+			return
+		}
 		st, err := state.Open(dbPath)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -4565,10 +4610,10 @@ WantedBy=default.target
 		defer st.Close()
 
 		key := "module_update_target_" + req.Module
-		_ = st.SetMeta(key, strings.TrimSpace(req.Target))
+		_ = st.SetMeta(key, target)
 		json.NewEncoder(w).Encode(PanelResponse{
 			Status:  "ok",
-			Message: fmt.Sprintf("Target aggiornamento per '%s' impostato a '%s'", req.Module, req.Target),
+			Message: fmt.Sprintf("Target aggiornamento per '%s' impostato a '%s'", req.Module, target),
 		})
 	})
 
@@ -4588,6 +4633,13 @@ WantedBy=default.target
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Module == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Parametro 'module' obbligatorio"})
+			return
+		}
+		if !requireValidModule(w, req.Module) {
+			return
+		}
+		req.TargetTag = strings.TrimSpace(req.TargetTag)
+		if !requireValidModuleTag(w, req.TargetTag) {
 			return
 		}
 
@@ -4729,6 +4781,9 @@ WantedBy=default.target
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Invalid JSON"})
 			return
 		}
+		if !requireValidModule(w, req.Module) {
+			return
+		}
 
 		cfgPath := getConfigPath()
 		cfg, err := config.LoadConfig(cfgPath)
@@ -4743,6 +4798,11 @@ WantedBy=default.target
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Modulo inesistente: " + err.Error()})
+			return
+		}
+		if m.ID != req.Module {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{Status: "error", Message: "Modulo non valido o non consentito"})
 			return
 		}
 
