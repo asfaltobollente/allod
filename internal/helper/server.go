@@ -1568,7 +1568,13 @@ func (s *Server) processRequest(req Request) Response {
 			return Response{Ok: false, Error: "purge of '" + modID + "' is only allowed from a root terminal: sudo allod purge " + modID}
 		}
 		storageRoot := getStorageBaseDir()
-		if err := PrepareModuleStorage(storageRoot, modID, clean); err != nil {
+		ownerUser := defaultDataOwner()
+		if req.callerUID != 0 {
+			if u, err := user.LookupId(strconv.FormatUint(uint64(req.callerUID), 10)); err == nil && u.Username != "" {
+				ownerUser = u.Username
+			}
+		}
+		if err := PrepareModuleStorageAs(storageRoot, modID, clean, ownerUser); err != nil {
 			return Response{Ok: false, Error: fmt.Sprintf("Failed to prepare storage for module %s: %v", modID, err)}
 		}
 		return Response{Ok: true, Applied: true, Output: fmt.Sprintf("Storage directories and permissions prepared for module %s", modID)}
@@ -2842,9 +2848,35 @@ func PatchSambaConfig(content string) string {
 	return strings.Join(output, "\n")
 }
 
+func defaultDataOwner() string {
+	if envUser := strings.TrimSpace(os.Getenv("ALLOD_USER")); envUser != "" {
+		if _, err := user.Lookup(envUser); err == nil {
+			return envUser
+		}
+	}
+	if entries, err := os.ReadDir("/home"); err == nil {
+		var candidates []string
+		for _, e := range entries {
+			if e.IsDir() && validNameRegex.MatchString(e.Name()) && e.Name() != "lost+found" {
+				candidates = append(candidates, e.Name())
+			}
+		}
+		if len(candidates) == 1 {
+			return candidates[0]
+		}
+	}
+	return "root"
+}
+
 // PrepareModuleStorage initializes all required storage directories and config templates
 // for a module under the storage root with group permissions (2775 root:allod-data).
 func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
+	return PrepareModuleStorageAs(storageRoot, modID, clean, defaultDataOwner())
+}
+
+// PrepareModuleStorageAs initializes storage directories and config templates for modID,
+// assigning data ownership to ownerUser:allod-data.
+func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser string) error {
 	if !validNameRegex.MatchString(modID) {
 		return fmt.Errorf("invalid module id: %s", modID)
 	}
@@ -2862,17 +2894,12 @@ func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
 		_ = exec.Command("chown", "root:allod-data", storageRoot).Run()
 	}
 
-	// Ensure users under /home are in allod-data and allod
-	adminUser := "root"
-	if entries, err := os.ReadDir("/home"); err == nil {
-		for _, e := range entries {
-			if e.IsDir() && validNameRegex.MatchString(e.Name()) && e.Name() != "lost+found" {
-				addUserToAllodData(e.Name())
-				if adminUser == "root" {
-					adminUser = e.Name()
-				}
-			}
-		}
+	adminUser := strings.TrimSpace(ownerUser)
+	if adminUser == "" {
+		adminUser = "root"
+	}
+	if adminUser != "root" {
+		addUserToAllodData(adminUser)
 	}
 
 	owner := "root:allod-data"

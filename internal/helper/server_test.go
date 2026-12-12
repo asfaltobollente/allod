@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -1503,5 +1504,16 @@ func TestPrepareModuleCleanRefusedForBackupFromNonRoot(t *testing.T) {
 		if res.Ok {
 			t.Fatalf("expected non-root clean purge of %q to be refused", mod)
 		}
+	}
+}
+
+func TestDefaultDataOwnerPrefersEnv(t *testing.T) {
+	cur, err := user.Current()
+	if err != nil || cur.Username == "" {
+		t.Skip("unable to determine current user")
+	}
+	t.Setenv("ALLOD_USER", cur.Username)
+	if got := defaultDataOwner(); got != cur.Username {
+		t.Fatalf("defaultDataOwner() = %q, want %q", got, cur.Username)
 	}
 }
