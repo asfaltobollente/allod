@@ -3232,7 +3232,7 @@ async function showStorageDiagnostics() {
             ${d.is_mounted ? '🟢 Montato & Attivo' : '🔴 Non Montato'}
           </span>
         </div>
-        <div style="font-size:11px; color:var(--text-muted);">${d.timestamp}</div>
+        <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(d.timestamp)}</div>
       </div>
 
       ${smartSection}
@@ -3264,8 +3264,8 @@ async function showModuleDiagnostics(modId) {
   const body = document.getElementById('diag-modal-body');
   if (!modal || !title || !body) return;
 
-  title.innerHTML = `🩺 Diagnostica Live Modulo: <strong>${modId}</strong>`;
-  body.innerHTML = `<p class="text-muted">Recupero stato systemd e ultimi log container per <code>${modId}</code>...</p>`;
+  title.innerHTML = `🩺 Diagnostica Live Modulo: <strong>${escapeHtml(modId)}</strong>`;
+  body.innerHTML = `<p class="text-muted">Recupero stato systemd e ultimi log container per <code>${escapeHtml(modId)}</code>...</p>`;
   modal.classList.remove('hidden');
 
   try {
@@ -3288,8 +3288,8 @@ async function showModuleDiagnostics(modId) {
 
     body.innerHTML = `
       <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
-        <div><strong>Modulo:</strong> <code>${d.module}</code></div>
-        <div style="font-size:11px; color:var(--text-muted);">${d.timestamp}</div>
+        <div><strong>Modulo:</strong> <code>${escapeHtml(d.module)}</code></div>
+        <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(d.timestamp)}</div>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin:12px 0 6px 0;">
@@ -5304,7 +5304,7 @@ async function detectWatchChatID() {
           feedback.style.background = 'rgba(16,185,129,0.15)';
           feedback.style.color = '#34d399';
           feedback.style.border = '1px solid rgba(16,185,129,0.3)';
-          feedback.innerHTML = `✅ <strong>Chat ID Rilevato con successo!</strong><br>👤 Utente: <b>${userName}</b> (ID: <code>${cid}</code>)`;
+          feedback.innerHTML = `✅ <strong>Chat ID Rilevato con successo!</strong><br>👤 Utente: <b>${escapeHtml(String(userName))}</b> (ID: <code>${escapeHtml(String(cid))}</code>)`;
         }
         // Auto-save progress
         await saveWatchConfig(false);
@@ -5430,7 +5430,7 @@ async function testWatchDigest() {
         feedback.style.background = 'rgba(16,185,129,0.15)';
         feedback.style.color = '#34d399';
         feedback.style.border = '1px solid rgba(16,185,129,0.3)';
-        feedback.innerHTML = `✅ <strong>${escapeHtml(json.message)}</strong><br><small style="color:var(--text-main); font-family:sans-serif; margin-top:5px; display:inline-block;">${json.data?.weather || ''}</small>`;
+        feedback.innerHTML = `✅ <strong>${escapeHtml(json.message)}</strong><br><small style="color:var(--text-main); font-family:sans-serif; margin-top:5px; display:inline-block;">${escapeHtml(String(json.data?.weather || ''))}</small>`;
       }
       await saveWatchConfig(false);
     } else {
@@ -7416,7 +7416,7 @@ async function loadBackupLiveStatus(force = false) {
     // 1. Vault metadata
     if (vaultMeta) {
       if (d.remote_peer_name) {
-        vaultMeta.innerHTML = `<strong>${d.remote_peer_name}</strong> <span style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">(${d.remote_address || '100.64.0.x'})</span>`;
+        vaultMeta.innerHTML = `<strong>${escapeHtml(d.remote_peer_name)}</strong> <span style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">(${escapeHtml(d.remote_address || '100.64.0.x')})</span>`;
       } else {
         vaultMeta.innerHTML = `<span style="color:var(--text-muted); font-style:italic;">Nessun vault configurato</span>`;
       }
@@ -7766,7 +7766,7 @@ async function loadBackupLogs(force = false) {
     const res = await apiGet('/api/backup/logs');
     if (!res || res.status !== 'ok' || !res.data) {
       if (consoleEl) {
-        consoleEl.innerHTML = `<span style="color:#f87171;">[ERRORE] Impossibile recuperare i log: ${res && res.message ? res.message : 'Risposta server non valida'}</span>`;
+        consoleEl.innerHTML = `<span style="color:#f87171;">[ERRORE] Impossibile recuperare i log: ${escapeHtml(res && res.message ? res.message : 'Risposta server non valida')}</span>`;
       }
       return;
     }
