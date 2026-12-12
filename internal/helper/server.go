@@ -538,14 +538,22 @@ func isSystemOrMountedDisk(disk string, mountsContent string) (isBlocked bool, r
 	return false, ""
 }
 
-func resolveExecutable(preferred string, fallbacks ...string) string {
-	if p, err := exec.LookPath(preferred); err == nil {
+// findExecutable locates an executable via PATH or fallback paths, returning "" if not found.
+func findExecutable(name string, fallbacks ...string) string {
+	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
 	for _, fb := range fallbacks {
-		if _, err := os.Stat(fb); err == nil {
+		if fi, err := os.Stat(fb); err == nil && !fi.IsDir() {
 			return fb
 		}
+	}
+	return ""
+}
+
+func resolveExecutable(preferred string, fallbacks ...string) string {
+	if p := findExecutable(preferred, fallbacks...); p != "" {
+		return p
 	}
 	return preferred
 }
@@ -3439,28 +3447,28 @@ func verifyWsddChecksum(data []byte) bool {
 
 // ensureWsddInstalledAndUnit ensures wsdd executable exists, writes /etc/systemd/system/wsdd.service if missing, and reloads systemd.
 func ensureWsddInstalledAndUnit() error {
-	wsddBin := resolveExecutable("wsdd", "/usr/bin/wsdd", "/usr/sbin/wsdd", "/usr/local/bin/wsdd")
+	wsddBin := findExecutable("wsdd", "/usr/bin/wsdd", "/usr/sbin/wsdd", "/usr/local/bin/wsdd")
 	if wsddBin == "" {
 		// 1. Try apt-get install wsdd python3
-		aptBin := resolveExecutable("apt-get", "/usr/bin/apt-get", "/bin/apt-get")
+		aptBin := findExecutable("apt-get", "/usr/bin/apt-get", "/bin/apt-get")
 		if aptBin != "" {
 			cmdApt := exec.Command(aptBin, "install", "-y", "-q", "wsdd", "python3")
 			cmdApt.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 			_ = cmdApt.Run()
 		}
-		wsddBin = resolveExecutable("wsdd", "/usr/bin/wsdd", "/usr/sbin/wsdd", "/usr/local/bin/wsdd")
+		wsddBin = findExecutable("wsdd", "/usr/bin/wsdd", "/usr/sbin/wsdd", "/usr/local/bin/wsdd")
 	}
 
 	// 2. Fallback: if apt package was not found, download official standalone wsdd.py pinned to release tag and verify SHA-256
 	if wsddBin == "" {
-		curlBin := resolveExecutable("curl", "/usr/bin/curl", "/bin/curl")
+		curlBin := findExecutable("curl", "/usr/bin/curl", "/bin/curl")
 		if curlBin != "" {
 			tmpPath := "/usr/local/bin/wsdd.tmp"
 			if err := exec.Command(curlBin, "-fsSL", wsddURL, "-o", tmpPath).Run(); err == nil {
 				if data, readErr := os.ReadFile(tmpPath); readErr == nil && verifyWsddChecksum(data) {
 					if err := os.Rename(tmpPath, "/usr/local/bin/wsdd"); err == nil {
 						_ = os.Chmod("/usr/local/bin/wsdd", 0755)
-						wsddBin = resolveExecutable("wsdd", "/usr/local/bin/wsdd")
+						wsddBin = findExecutable("wsdd", "/usr/local/bin/wsdd")
 					}
 				} else {
 					log.Printf("[SECURITY] wsdd.py checksum verification failed; discarding downloaded binary")
@@ -3471,7 +3479,7 @@ func ensureWsddInstalledAndUnit() error {
 	}
 
 	if wsddBin == "" {
-		wsddBin = "/usr/bin/wsdd"
+		return fmt.Errorf("wsdd executable not found and installation fallback failed")
 	}
 
 	// 3. Ensure /etc/default/wsdd exists with Allod NetBIOS configuration

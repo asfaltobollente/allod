@@ -1585,3 +1585,16 @@ func TestHelperRejectsUnauthorizedPeerBeforeReading(t *testing.T) {
 		t.Fatalf("unexpected response: %+v", res)
 	}
 }
+
+func TestFindExecutableReturnsEmpty(t *testing.T) {
+	if got := findExecutable("comando-che-non-esiste-xyz"); got != "" {
+		t.Fatalf("expected empty string for missing executable, got %q", got)
+	}
+	fb := filepath.Join(t.TempDir(), "custom-bin")
+	if err := os.WriteFile(fb, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findExecutable("comando-che-non-esiste-xyz", fb); got != fb {
+		t.Fatalf("expected fallback %q, got %q", fb, got)
+	}
+}
