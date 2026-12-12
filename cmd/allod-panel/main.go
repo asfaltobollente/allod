@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"embed"
 	"encoding/hex"
@@ -77,6 +78,23 @@ func requireValidModuleTag(w http.ResponseWriter, tag string) bool {
 	return true
 }
 var globalBackupEngine = backup.NewEngine(dbPath, "config.yaml", "ring.yaml")
+
+var (
+	healthCacheMu      sync.Mutex
+	healthCachePayload watch.NodeHealthPayload
+	healthCacheAt      time.Time
+)
+
+func getCachedNodeHealthPayload() watch.NodeHealthPayload {
+	healthCacheMu.Lock()
+	defer healthCacheMu.Unlock()
+	if !healthCacheAt.IsZero() && time.Since(healthCacheAt) < 30*time.Second {
+		return healthCachePayload
+	}
+	healthCachePayload = buildNodeHealthPayload()
+	healthCacheAt = time.Now()
+	return healthCachePayload
+}
 
 func resolveWatchBinaryPath(arch string) string {
 	if arch != "arm64" {
@@ -1307,7 +1325,29 @@ func main() {
 	// 2c. API Health (sentinel prober endpoint for external watchdog)
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		payload := buildNodeHealthPayload()
+		authorized := false
+		providedToken := strings.TrimSpace(r.Header.Get("X-Allod-Watch-Token"))
+		if st, err := state.Open(dbPath); err == nil {
+			if cfg, errCfg := st.GetSentinelConfig(); errCfg == nil && cfg != nil {
+				expected := strings.TrimSpace(cfg.SecretToken)
+				if expected != "" && subtle.ConstantTimeCompare([]byte(providedToken), []byte(expected)) == 1 {
+					authorized = true
+				}
+			}
+			if !authorized {
+				if admToken := panel.GetSessionToken(r, panel.AdminCookieName); admToken != "" {
+					if sess, errS := st.GetSession(admToken); errS == nil && sess != nil && sess.UserType == "admin" {
+						authorized = true
+					}
+				}
+			}
+			st.Close()
+		}
+		if !authorized {
+			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+			return
+		}
+		payload := getCachedNodeHealthPayload()
 		json.NewEncoder(w).Encode(payload)
 	})
 
