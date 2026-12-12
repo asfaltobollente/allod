@@ -124,7 +124,12 @@ func TestGetStatusInitialState(t *testing.T) {
 	})
 	_ = topo.Save(ringPath)
 
-	engine := NewEngine(dbPath, "config.yaml", ringPath)
+	cfgPath := filepath.Join(tempDir, "config.yaml")
+	if err := (&config.Config{Node: config.NodeConfig{Name: "allod-node"}}).Save(cfgPath); err != nil {
+		t.Fatalf("failed saving config: %v", err)
+	}
+
+	engine := NewEngine(dbPath, cfgPath, ringPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -168,7 +173,12 @@ func TestEngineLoggingAndDiagnostics(t *testing.T) {
 	})
 	_ = topo.Save(ringPath)
 
-	engine := NewEngine(dbPath, "config.yaml", ringPath)
+	cfgPath := filepath.Join(tempDir, "config.yaml")
+	if err := (&config.Config{Node: config.NodeConfig{Name: "allod-ferretti"}}).Save(cfgPath); err != nil {
+		t.Fatalf("failed saving config: %v", err)
+	}
+
+	engine := NewEngine(dbPath, cfgPath, ringPath)
 
 	// Add sample logs
 	engine.AddLog("info", "Test log 1")
