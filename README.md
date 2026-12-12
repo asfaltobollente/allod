@@ -78,12 +78,12 @@ Allod orchestrates best-in-class, audited open-source technologies. No black box
 
 ## 🧭 Project Status
 
-> **Status Snapshot**: September 2026 (`main` branch)
+> **Status Snapshot**: December 2026 (`main` branch)
 
 | Component / Feature | Category | State & Description |
 | :--- | :--- | :--- |
 | **Allod CLI Orchestrator** | **Funzionante oggi** *(Working Today)* | Full declarative lifecycle (`plan`, `apply`, `doctor`, `set`, `purge`, `status`, `top`, `ring`, `sbom`, `version`). Rootless Quadlet generation. |
-| **Privileged Helper Daemon** | **Funzionante oggi** *(Working Today)* | Root socket at `/run/allod/helper.sock` (mode `0666` + kernel `SO_PEERCRED`, restricted to `allod` group), strict 26-action whitelist, structured audit logging, real hardware S.M.A.R.T. telemetry (`smartctl -a -j`), and real read-only Btrfs snapshot creation & pruning. |
+| **Privileged Helper Daemon** | **Funzionante oggi** *(Working Today)* | Root socket at `/run/allod/helper.sock` (mode `0666` + kernel `SO_PEERCRED`, restricted exclusively to the user running the panel via the `allod` group), strict 26-action whitelist, structured audit logging, and real hardware S.M.A.R.T. telemetry (`smartctl -a -j`). |
 | **Sovereign PKI & TLS Gateway** | **Funzionante oggi** *(Working Today)* | Built-in zero-dependency TLS Reverse Proxy Gateway (`internal/gateway/`) and local root CA certificate authority (`internal/pki/`) routing secure HTTPS on port `8080` (and `8443`) with automatic local trust certificates. |
 | **Multi-Tenancy & Storage** | **Funzionante oggi** *(Working Today)* | Multi-user Linux provisioning with nologin shells, Samba group/setgid `0770` shares, Btrfs RAID 1/Single pool detection and auto-healing. |
 | **Web Panel & Dashboard** | **Funzionante oggi** *(Working Today)* | Embedded SPA with live service controls, hardware preflight, speedtest, self-update (panel compiles helper; root installation requires sudo), hardware telemetry vitals pill, and streamlined navigation. |
@@ -96,7 +96,7 @@ Allod orchestrates best-in-class, audited open-source technologies. No black box
 | **Odysseus AI Workspace** | **Funzionante oggi** *(Working Today)* | Container stack (Odysseus, ChromaDB, SearXNG) orchestrated via Quadlet, LAN GPU (Ollama) or Cloud API offloading, and automated temporary password extraction. |
 | **Media & Photos Modules** | **In sviluppo** *(In Development)* | Immich standard/full and Jellyfin container orchestration functional; automated mobile client integration in refinement. |
 | **Cloud Module (Nextcloud)** | **In sviluppo** *(In Development)* | Nextcloud 30 with dedicated PostgreSQL 16 Alpine and dynamic secret management; automated WebDAV setup in refinement. |
-| **Federated Backup Engine** | **In sviluppo** *(In Development)* | `rest-server` 0.12.1 rootless Quadlet provisioned; federated snapshot client orchestration, automated timer scheduling, and per-peer htpasswd auth in progress. |
+| **Federated Backup Engine** | **In sviluppo** *(In Development)* | `rest-server` 0.12.1 rootless Quadlet provisioned and active `restic` client implemented (`internal/backup`, `allod backup run`, panel button); automated scheduling, per-peer authentication, and restore verification are still missing. |
 | **Release Cryptographic Signing** | **Pianificato** *(Planned)* | Cosign / Minisign keyless artifact and SBOM signing for production release binaries. |
 | **Automated Ring Snapshot & Restore** | **Pianificato** *(Planned)* | One-click snapshot scheduling across federated peers and interactive disaster recovery restore CLI. |
 
@@ -504,7 +504,7 @@ Complete documentation according to the official project structure is available 
 
 ## ⚠️ Known Limitations
 
-* **Backup Module (Receiver-Only PoC)**: The federated backup module is under active development. Currently, only the passive backup receiver daemon (`rest-server`) is deployed, running with `--append-only --no-auth`, with port binding restricted strictly to the WireGuard mesh interface (`wt0`) or loopback to protect against LAN exposure. While `--append-only` prevents existing historical snapshots from being altered or deleted by a compromised client, any node on the mesh network can append data. The active client engine (automated `restic`), backup scheduler, per-peer `htpasswd` authentication, and restore orchestration are not yet implemented and are planned for future releases.
+* **Backup Module (No Scheduler or Per-Peer Auth Yet)**: The federated backup module includes an active `restic` client (`internal/backup`, `allod backup run`, panel UI trigger) pushing encrypted snapshots to peers, and deploys the passive `rest-server` receiver with `--append-only --no-auth` bound strictly to the WireGuard mesh interface (`wt0`) or loopback to protect against LAN exposure. While `--append-only` prevents historical snapshots from being altered or deleted by a compromised client, any node on the mesh network can append data; automated backup scheduling, per-peer `htpasswd` authentication, and restore verification are still missing and planned for future releases.
 
 ---
 

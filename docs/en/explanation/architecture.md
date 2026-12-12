@@ -10,7 +10,8 @@ Traditional NAS appliances run entire web applications (PHP, Node.js, Python) as
 
 Allod solves this with a strict boundary:
 * **The Web Panel (`allod-panel`)**: An unprivileged rootless process. It cannot delete partitions, execute arbitrary shell commands, or access raw disks.
-* **The Helper Daemon (`allod-helperd`)**: A tiny root service that exposes validated actions over a local UNIX domain socket (`/run/allod/helper.sock`, mode `0666`, owned by `root:allod`) with kernel-level caller verification via `SO_PEERCRED` (strictly restricted to group `allod` or root UID 0).
+* **The Helper Daemon (`allod-helperd`)**: A tiny root service that exposes validated actions over a local UNIX domain socket (`/run/allod/helper.sock`, mode `0666`, owned by `root:allod`) with kernel-level caller verification via `SO_PEERCRED`, restricting group `allod` strictly to only the user running the panel (or root UID 0).
+* **System Groups**: `allod` (helper socket access — strictly the panel user only) and `allod-data` (shared storage data access).
 * **The Container Units**: Generated as rootless systemd Quadlets managed by Podman.
 
 ---

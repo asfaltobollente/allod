@@ -3022,7 +3022,7 @@ sudo systemctl enable --now allod-helperd</pre>
             <div style="background:#0f172a; padding:10px 12px; border-radius:6px;">
               <strong style="color:var(--foreground); font-size:12px;">Passo 1: Installa Allod sul nuovo server</strong>
               <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Installa Ubuntu Server 24.04 pulito e scarica l'orchestratore Allod:</div>
-              <pre style="background:#020617; padding:8px; border-radius:4px; font-size:11px; margin:4px 0 0 0; color:#38bdf8;">curl -sSL https://raw.githubusercontent.com/asfaltobollente/allod/main/scripts/install.sh | sudo bash</pre>
+              <pre style="background:#020617; padding:8px; border-radius:4px; font-size:11px; margin:4px 0 0 0; color:#38bdf8;">git clone https://github.com/asfaltobollente/allod.git &amp;&amp; cd allod &amp;&amp; go build -o allod ./cmd/allod &amp;&amp; go build -o allod-panel ./cmd/allod-panel &amp;&amp; go build -o allod-helperd ./cmd/allod-helperd</pre>
             </div>
 
             <div style="background:#0f172a; padding:10px 12px; border-radius:6px;">
