@@ -763,3 +763,71 @@ func TestIsLocalhostRejectsTestNet(t *testing.T) {
 		t.Errorf("isLocalhost should accept ::1")
 	}
 }
+
+func TestSetSessionCookieSecureFlagAndSessionRevocation(t *testing.T) {
+	// HTTP response: Secure=false
+	recHTTP := httptest.NewRecorder()
+	SetSessionCookie(recHTTP, AdminCookieName, "tok-http", 3600, false)
+	for _, c := range recHTTP.Result().Cookies() {
+		if c.Name == AdminCookieName && c.Secure {
+			t.Errorf("expected Secure=false over plain HTTP")
+		}
+	}
+
+	// HTTPS response: Secure=true
+	recTLS := httptest.NewRecorder()
+	SetSessionCookie(recTLS, AdminCookieName, "tok-tls", 3600, true)
+	foundSecure := false
+	for _, c := range recTLS.Result().Cookies() {
+		if c.Name == AdminCookieName {
+			if !c.Secure {
+				t.Errorf("expected Secure=true over TLS")
+			}
+			foundSecure = true
+		}
+	}
+	if !foundSecure {
+		t.Fatalf("expected %s cookie to be set", AdminCookieName)
+	}
+
+	// Password change must revoke previous sessions for that user
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "revocation.db")
+	st, err := state.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt, _ := GenerateSalt()
+	_ = st.CreateFamilyMember(&state.FamilyMember{
+		Username:     "anna",
+		FirstName:    "Anna",
+		Role:         "member",
+		PasswordHash: HashPassword("OldPassword123!", salt),
+		PasswordSalt: hex.EncodeToString(salt),
+	})
+	otherSession, _ := st.CreateSession("family", "anna", SessionDuration)
+	activeSession, _ := st.CreateSession("family", "anna", SessionDuration)
+	st.Close()
+
+	h := NewAuthHandler(dbPath, nil)
+	mux := http.NewServeMux()
+	h.RegisterAuthRoutes(mux)
+
+	body := bytes.NewBufferString(`{"current_password":"OldPassword123!","new_password":"NewPassword456!"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/portal/change-password", body)
+	req.AddCookie(&http.Cookie{Name: FamilyCookieName, Value: activeSession})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on change-password, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	st2, _ := state.Open(dbPath)
+	defer st2.Close()
+	if s, _ := st2.GetSession(otherSession); s != nil {
+		t.Errorf("expected other session to be revoked on password change")
+	}
+	if s, _ := st2.GetSession(activeSession); s != nil {
+		t.Errorf("expected pre-change session to be revoked on password change")
+	}
+}

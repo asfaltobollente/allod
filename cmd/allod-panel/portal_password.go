@@ -101,10 +101,13 @@ func HandlePortalSetPassword(dbPath string, ensureSysUser func(client *helper.Cl
 			_ = st.SetFamilyMemberPassword(targetUser, hash, hex.EncodeToString(salt))
 		}
 
+		// Revoke any prior sessions for this family user before creating a new one
+		_ = st.DeleteSessionsForUser("family", targetUser)
+
 		// Create session cookie so the user is immediately authenticated in the portal
 		sessToken, errSess := st.CreateSession("family", targetUser, panel.SessionDuration)
 		if errSess == nil {
-			panel.SetSessionCookie(w, panel.FamilyCookieName, sessToken, int(panel.SessionDuration.Seconds()))
+			panel.SetSessionCookie(w, panel.FamilyCookieName, sessToken, int(panel.SessionDuration.Seconds()), r.TLS != nil)
 		}
 
 		json.NewEncoder(w).Encode(PanelResponse{

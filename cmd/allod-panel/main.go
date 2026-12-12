@@ -4187,10 +4187,11 @@ WantedBy=default.target
 			return
 		}
 
-		// Consume/invalidate any pending onboarding token for this user
+		// Consume/invalidate any pending onboarding token and revoke existing sessions for this user
 		if member.OnboardingToken != "" {
 			_ = st.ConsumeResetToken(member.OnboardingToken)
 		}
+		_ = st.DeleteSessionsForUser("family", req.Username)
 
 		json.NewEncoder(w).Encode(PanelResponse{
 			Status:  "ok",
@@ -6675,6 +6676,7 @@ func startMetricsCollector(dbPath string) {
 			pruneCounter = 0
 			if st, err := state.Open(dbPath); err == nil {
 				_ = st.PruneMetricsHistory(30)
+				_ = st.CleanupExpiredSessions()
 				st.Close()
 			}
 		}

@@ -240,26 +240,28 @@ func (rl *RateLimiter) RecordSuccess(ip string) {
 	delete(rl.attempts, ip)
 }
 
-// SetSessionCookie sets a secure HttpOnly cookie.
-func SetSessionCookie(w http.ResponseWriter, cookieName, token string, maxAge int) {
+// SetSessionCookie sets an HttpOnly session cookie (marking Secure when served over TLS).
+func SetSessionCookie(w http.ResponseWriter, cookieName, token string, maxAge int, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
 // ClearSessionCookie invalidates the given cookie.
-func ClearSessionCookie(w http.ResponseWriter, cookieName string) {
+func ClearSessionCookie(w http.ResponseWriter, cookieName string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -515,7 +517,7 @@ func (h *AuthHandler) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	SetSessionCookie(w, AdminCookieName, token, int(SessionDuration.Seconds()))
+	SetSessionCookie(w, AdminCookieName, token, int(SessionDuration.Seconds()), r.TLS != nil)
 
 	json.NewEncoder(w).Encode(PanelResponse{
 		Status:  "ok",
@@ -610,7 +612,7 @@ func (h *AuthHandler) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	SetSessionCookie(w, AdminCookieName, token, int(SessionDuration.Seconds()))
+	SetSessionCookie(w, AdminCookieName, token, int(SessionDuration.Seconds()), r.TLS != nil)
 
 	json.NewEncoder(w).Encode(PanelResponse{
 		Status:  "ok",
@@ -637,7 +639,7 @@ func (h *AuthHandler) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ClearSessionCookie(w, AdminCookieName)
+	ClearSessionCookie(w, AdminCookieName, r.TLS != nil)
 
 	json.NewEncoder(w).Encode(PanelResponse{
 		Status:  "ok",
@@ -759,7 +761,7 @@ func (h *AuthHandler) handlePortalLogin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	SetSessionCookie(w, FamilyCookieName, token, int(SessionDuration.Seconds()))
+	SetSessionCookie(w, FamilyCookieName, token, int(SessionDuration.Seconds()), r.TLS != nil)
 
 	json.NewEncoder(w).Encode(PanelResponse{
 		Status:  "ok",
@@ -921,6 +923,12 @@ func (h *AuthHandler) handlePortalChangePassword(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Revoke all previous sessions for this user and issue a rotated cookie.
+	_ = st.DeleteSessionsForUser("family", member.Username)
+	if newToken, errSess := st.CreateSession("family", member.Username, SessionDuration); errSess == nil {
+		SetSessionCookie(w, FamilyCookieName, newToken, int(SessionDuration.Seconds()), r.TLS != nil)
+	}
+
 	// Synchronously update Samba & Linux credentials
 	if h.EnsureSystemUser != nil && h.Helper != nil {
 		_ = h.EnsureSystemUser(h.Helper, member.Username)
@@ -960,7 +968,7 @@ func (h *AuthHandler) handlePortalLogout(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	ClearSessionCookie(w, FamilyCookieName)
+	ClearSessionCookie(w, FamilyCookieName, r.TLS != nil)
 
 	json.NewEncoder(w).Encode(PanelResponse{
 		Status:  "ok",
