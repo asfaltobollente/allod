@@ -49,6 +49,7 @@ var (
 	topLimit         int
 	topSort          string
 	topWatch         bool
+	backupKeyForce   bool
 )
 
 var rootCmd = &cobra.Command{
@@ -1108,6 +1109,103 @@ var backupListCmd = &cobra.Command{
 	},
 }
 
+func isValidBackupKey(k string) bool {
+	if len(k) < 32 {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+var backupKeyCmd = &cobra.Command{
+	Use:   "key",
+	Short: "Esporta o ripristina la chiave crittografica del repository restic",
+}
+
+var backupKeyShowCmd = &cobra.Command{
+	Use:   "show",
+	Short: "Mostra la chiave di cifratura dei backup e le istruzioni di ripristino",
+	Run: func(cmd *cobra.Command, args []string) {
+		st, err := state.Open(stateDB)
+		if err != nil {
+			fmt.Printf("Errore apertura state.db: %v\n", err)
+			os.Exit(1)
+		}
+		defer st.Close()
+
+		engine := backup.NewEngine(stateDB, cfgFile, ringFile)
+		key, err := engine.GetOrCreateEncryptionKey(st)
+		if err != nil {
+			fmt.Printf("Errore recupero chiave backup: %v\n", err)
+			os.Exit(1)
+		}
+
+		cfg, _ := config.LoadConfig(cfgFile)
+		vName, vAddr, vPort, vErr := engine.FindRemoteVault(cfg)
+		repoURL := "rest:http://<IP-VAULT-MESH>:8000/"
+		if vErr == nil && vAddr != "" {
+			repoURL = backup.FormatRepoURL(vAddr, vPort)
+		}
+
+		fmt.Println("======================================================")
+		fmt.Println("          ALLOD BACKUP RECOVERY KEY (RESTIC)          ")
+		fmt.Println("======================================================")
+		if vName != "" {
+			fmt.Printf("Vault Remoto:    %s\n", vName)
+		}
+		fmt.Printf("Repository URL:  %s\n", repoURL)
+		fmt.Printf("Chiave Restic:   %s\n", key)
+		fmt.Println("------------------------------------------------------")
+		fmt.Println("Conserva questa chiave fuori da questo nodo. Per ripristinare da zero:")
+		fmt.Printf("  export RESTIC_PASSWORD=%q\n", key)
+		fmt.Printf("  export RESTIC_REPOSITORY=%q\n", repoURL)
+		fmt.Println("  restic snapshots")
+		fmt.Println("======================================================")
+
+		if err := st.SetMeta("backup_key_exported_at", time.Now().UTC().Format(time.RFC3339)); err != nil {
+			fmt.Printf("⚠️ Avviso: impossibile registrare timestamp esportazione: %v\n", err)
+		}
+	},
+}
+
+var backupKeySetCmd = &cobra.Command{
+	Use:   "set <chiave>",
+	Short: "Imposta una chiave di ripristino esadecimale esistente su un nodo nuovo",
+	Args:  cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		key := strings.TrimSpace(args[0])
+		if !isValidBackupKey(key) {
+			fmt.Println("Errore: la chiave deve essere esadecimale (0-9, a-f) di almeno 32 caratteri.")
+			os.Exit(1)
+		}
+
+		st, err := state.Open(stateDB)
+		if err != nil {
+			fmt.Printf("Errore apertura state.db: %v\n", err)
+			os.Exit(1)
+		}
+		defer st.Close()
+
+		existing, _ := st.GetMeta("backup_encryption_key")
+		existing = strings.TrimSpace(existing)
+		if existing != "" && existing != key && !backupKeyForce {
+			fmt.Println("Errore: una chiave di backup diversa è già configurata. Usa --force per sovrascriverla.")
+			os.Exit(1)
+		}
+
+		if err := st.SetMeta("backup_encryption_key", key); err != nil {
+			fmt.Printf("Errore salvataggio chiave backup: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("✓ Chiave di ripristino salvata in state.db.")
+	},
+}
+
 // sbomCmd per M7 (Cyber Resilience Act SBOM)
 var sbomCmd = &cobra.Command{
 	Use:   "sbom",
@@ -1682,9 +1780,12 @@ func init() {
 	topCmd.Flags().BoolVarP(&topWatch, "watch", "w", false, "Modalità continua con aggiornamento ogni 2 secondi")
 	rootCmd.AddCommand(topCmd)
 
+	backupKeySetCmd.Flags().BoolVar(&backupKeyForce, "force", false, "Sovrascrive una chiave di ripristino già presente")
+	backupKeyCmd.AddCommand(backupKeyShowCmd, backupKeySetCmd)
 	backupCmd.AddCommand(backupStatusCmd)
 	backupCmd.AddCommand(backupRunCmd)
 	backupCmd.AddCommand(backupListCmd)
+	backupCmd.AddCommand(backupKeyCmd)
 	rootCmd.AddCommand(backupCmd)
 
 	rootCmd.AddCommand(doctorCmd)
