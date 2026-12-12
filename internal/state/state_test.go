@@ -1,7 +1,10 @@
 package state
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -469,4 +472,58 @@ func TestMetricsHistory(t *testing.T) {
 	}
 }
 
+func TestOpenSetsRestrictivePermissions(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "restrictive.db")
 
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	if err := store.SetMeta("k", "v"); err != nil {
+		t.Fatalf("SetMeta failed: %v", err)
+	}
+	var journalMode string
+	if err := store.db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		t.Fatalf("PRAGMA journal_mode failed: %v", err)
+	}
+	if !strings.EqualFold(journalMode, "wal") {
+		t.Errorf("expected journal_mode=wal, got %q", journalMode)
+	}
+	var busyTimeout int
+	if err := store.db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+		t.Fatalf("PRAGMA busy_timeout failed: %v", err)
+	}
+	if busyTimeout != 5000 {
+		t.Errorf("expected busy_timeout=5000, got %d", busyTimeout)
+	}
+	store.Close()
+
+	// Re-open (should hit schemaReady cache and enforce 0600 on db & wal/shm if present)
+	store2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("second Open failed: %v", err)
+	}
+	defer store2.Close()
+
+	val, err := store2.GetMeta("k")
+	if err != nil || val != "v" {
+		t.Fatalf("expected persisted meta value 'v', got %q (err=%v)", val, err)
+	}
+
+	if runtime.GOOS != "windows" {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			p := dbPath + suffix
+			info, statErr := os.Stat(p)
+			if statErr != nil {
+				if suffix == "" {
+					t.Fatalf("expected db file %s to exist: %v", p, statErr)
+				}
+				continue
+			}
+			if info.Mode().Perm() != 0600 {
+				t.Errorf("expected 0600 on %s, got %04o", p, info.Mode().Perm())
+			}
+		}
+	}
+}

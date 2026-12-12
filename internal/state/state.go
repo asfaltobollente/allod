@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -85,14 +88,49 @@ type Store struct {
 	db *sql.DB
 }
 
+var schemaReady sync.Map
+
 // Open initializes or connects to state.db
 func Open(dbPath string) (*Store, error) {
-	db, err := sql.Open("sqlite", dbPath)
+	isFilePath := dbPath != "" && dbPath != ":memory:" && !strings.Contains(dbPath, "?") && !strings.HasPrefix(dbPath, "file:")
+	dsn := dbPath
+	var absPath string
+	if isFilePath {
+		if abs, err := filepath.Abs(dbPath); err == nil {
+			absPath = abs
+		} else {
+			absPath = dbPath
+		}
+		if _, statErr := os.Stat(dbPath); os.IsNotExist(statErr) {
+			// If a previous DB at this path was removed, ensure schema runs again.
+			schemaReady.Delete(absPath)
+			if f, createErr := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600); createErr == nil {
+				_ = f.Close()
+			}
+		} else if statErr == nil {
+			_ = os.Chmod(dbPath, 0600)
+		}
+		dsn = dbPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	}
+
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite db: %w", err)
 	}
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to open sqlite db: %w", err)
+	}
 
-	schema := `
+	needSchema := true
+	if absPath != "" {
+		if _, ok := schemaReady.Load(absPath); ok {
+			needSchema = false
+		}
+	}
+
+	if needSchema {
+		schema := `
 	CREATE TABLE IF NOT EXISTS applied_modules (
 		name TEXT PRIMARY KEY,
 		level TEXT NOT NULL,
@@ -172,21 +210,35 @@ func Open(dbPath string) (*Store, error) {
 	);
 	CREATE INDEX IF NOT EXISTS idx_metrics_history_ts ON metrics_history(timestamp);
 	`
-	if _, err := db.Exec(schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("failed to initialize schema: %w", err)
+		if _, err := db.Exec(schema); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("failed to initialize schema: %w", err)
+		}
+
+		// Safe column additions for existing databases
+		_, _ = db.Exec("ALTER TABLE family_members ADD COLUMN password_hash TEXT DEFAULT ''")
+		_, _ = db.Exec("ALTER TABLE family_members ADD COLUMN password_salt TEXT DEFAULT ''")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_setup_key TEXT DEFAULT ''")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN mode TEXT DEFAULT 'push'")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_host TEXT DEFAULT ''")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_port INTEGER DEFAULT 8443")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN secret_token TEXT DEFAULT ''")
+		_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN push_interval_seconds INTEGER DEFAULT 60")
+		_, _ = db.Exec("ALTER TABLE metrics_history ADD COLUMN top_process TEXT DEFAULT ''")
+
+		if absPath != "" {
+			schemaReady.Store(absPath, struct{}{})
+		}
 	}
 
-	// Safe column additions for existing databases
-	_, _ = db.Exec("ALTER TABLE family_members ADD COLUMN password_hash TEXT DEFAULT ''")
-	_, _ = db.Exec("ALTER TABLE family_members ADD COLUMN password_salt TEXT DEFAULT ''")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_setup_key TEXT DEFAULT ''")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN mode TEXT DEFAULT 'push'")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_host TEXT DEFAULT ''")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN vps_port INTEGER DEFAULT 8443")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN secret_token TEXT DEFAULT ''")
-	_, _ = db.Exec("ALTER TABLE sentinel_config ADD COLUMN push_interval_seconds INTEGER DEFAULT 60")
-	_, _ = db.Exec("ALTER TABLE metrics_history ADD COLUMN top_process TEXT DEFAULT ''")
+	if isFilePath {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			p := dbPath + suffix
+			if _, statErr := os.Stat(p); statErr == nil {
+				_ = os.Chmod(p, 0600)
+			}
+		}
+	}
 
 	return &Store{db: db}, nil
 }
@@ -889,4 +941,3 @@ func (s *Store) PruneMetricsHistory(retentionDays int) error {
 	_, err := s.db.Exec("DELETE FROM metrics_history WHERE timestamp < ?", cutoff)
 	return err
 }
-
