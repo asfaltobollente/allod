@@ -541,10 +541,69 @@ func GetInterfaceIPv6(ifaceName string) string {
 }
 
 func addUserToAllodData(username string) {
-	_ = exec.Command("groupadd", "-f", "allod").Run()
 	_ = exec.Command("groupadd", "-f", "allod-data").Run()
 	usermodBin := resolveExecutable("usermod", "/usr/sbin/usermod", "/sbin/usermod", "/bin/usermod")
-	_ = exec.Command(usermodBin, "-aG", "allod-data,allod", username).Run()
+	_ = exec.Command(usermodBin, "-aG", "allod-data", username).Run()
+}
+
+func helperGroupMembersToDemote(passwdContent, groupContent string) []string {
+	shells := make(map[string]string)
+	for _, line := range strings.Split(passwdContent, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) < 7 {
+			continue
+		}
+		shells[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[6])
+	}
+
+	var demote []string
+	for _, line := range strings.Split(groupContent, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) < 4 || strings.TrimSpace(parts[0]) != "allod" {
+			continue
+		}
+		for _, member := range strings.Split(parts[3], ",") {
+			member = strings.TrimSpace(member)
+			if member == "" {
+				continue
+			}
+			shell, ok := shells[member]
+			if !ok {
+				continue
+			}
+			if strings.HasSuffix(shell, "nologin") || strings.HasSuffix(shell, "false") {
+				demote = append(demote, member)
+			}
+		}
+	}
+	return demote
+}
+
+func demoteFamilyUsersFromHelperGroup() {
+	passwdBytes, errP := os.ReadFile("/etc/passwd")
+	if errP != nil {
+		return
+	}
+	groupBytes, errG := os.ReadFile("/etc/group")
+	if errG != nil {
+		return
+	}
+	gpasswdBin := resolveExecutable("gpasswd", "/usr/bin/gpasswd", "/bin/gpasswd")
+	for _, u := range helperGroupMembersToDemote(string(passwdBytes), string(groupBytes)) {
+		if out, err := exec.Command(gpasswdBin, "-d", u, "allod").CombinedOutput(); err != nil {
+			log.Printf("[SECURITY] Failed to demote %s from group 'allod': %v (%s)", u, err, strings.TrimSpace(string(out)))
+		} else {
+			log.Printf("[SECURITY] Demoted family/nologin user %q from helper group 'allod'", u)
+		}
+	}
 }
 
 func ensureLinuxUser(username string) error {
@@ -742,6 +801,7 @@ func (s *Server) Start() error {
 	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
 		_ = exec.Command("groupadd", "-f", "allod").Run()
 		_ = exec.Command("groupadd", "-f", "allod-data").Run()
+		demoteFamilyUsersFromHelperGroup()
 		AutoHealStoragePermissions()
 		// Do not auto-add users to 'allod' group (group membership is an admin decision).
 		// Log an advisory suggestion if an active logged-in user is not in the 'allod' group.

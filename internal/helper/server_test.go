@@ -1366,3 +1366,20 @@ func TestPrepareModuleStorageAndOdysseusPerms(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperGroupMembersToDemote(t *testing.T) {
+	passwd := strings.Join([]string{
+		"marco:x:1000:1000::/home/marco:/bin/bash",
+		"alice:x:1001:1001::/x:/usr/sbin/nologin",
+		"bob:x:1002:1002::/x:/bin/false",
+	}, "\n")
+	group := strings.Join([]string{
+		"allod:x:1002:marco,alice,bob",
+		"allod-data:x:1003:marco,alice,bob",
+	}, "\n")
+
+	got := helperGroupMembersToDemote(passwd, group)
+	if len(got) != 2 || got[0] != "alice" || got[1] != "bob" {
+		t.Fatalf("expected [alice bob], got %v", got)
+	}
+}
