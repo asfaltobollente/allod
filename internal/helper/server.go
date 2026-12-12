@@ -2680,10 +2680,16 @@ func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
 		owner = fmt.Sprintf("%s:allod-data", adminUser)
 	}
 
+	root, errRoot := os.OpenRoot(storageRoot)
+	if errRoot != nil {
+		return fmt.Errorf("open storage root: %w", errRoot)
+	}
+	defer root.Close()
+	ownerUID, ownerGID := lookupOwnerIDs(owner)
+
 	if clean {
-		modDir := filepath.Join(storageRoot, modID)
-		if fi, err := os.Stat(modDir); err == nil && fi.IsDir() {
-			_ = os.RemoveAll(modDir)
+		if fi, err := root.Lstat(modID); err == nil && fi.IsDir() {
+			_ = root.RemoveAll(modID)
 		}
 	}
 
@@ -2751,85 +2757,48 @@ func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
 	}
 
 	for _, d := range dirs {
-		_ = os.MkdirAll(d, 0775)
-		_ = exec.Command("chmod", "2775", d).Run()
-		_ = exec.Command("chown", owner, d).Run()
+		rel, errRel := filepath.Rel(storageRoot, d)
+		if errRel != nil {
+			return errRel
+		}
+		if err := ensureDirInRoot(root, rel, 0775|os.ModeSetgid, ownerUID, ownerGID); err != nil {
+			return err
+		}
 	}
 
-	// Recursively ensure ownership and group permissions on the entire module directory
-	modDir := filepath.Join(storageRoot, modID)
-	_ = exec.Command("chown", "-R", owner, modDir).Run()
-	_ = exec.Command("chmod", "-R", "g+rwX", modDir).Run()
+	// Recursively ensure ownership and group permissions without following symlinks
+	_ = chownTreeInRoot(root, modID, ownerUID, ownerGID)
 
 	if modID == "odysseus" {
 		for _, sub := range []string{"models", "local", "chroma", "data", "logs"} {
-			subDir := filepath.Join(storageRoot, "odysseus", sub)
-			_ = os.MkdirAll(subDir, 0777)
-			_ = exec.Command("chmod", "-R", "0777", subDir).Run()
-			_ = exec.Command("chmod", "2777", subDir).Run()
+			relSub := "odysseus/" + sub
+			if err := ensureDirInRoot(root, relSub, 0777|os.ModeSetgid, ownerUID, ownerGID); err != nil {
+				return err
+			}
+			_ = chmodTreeWorldInRoot(root, relSub)
 		}
 	}
 
 	// Module specific file initializations
 	if modID == "search" {
-		cfgDir := filepath.Join(storageRoot, "search", "config")
-		secDir := filepath.Join(storageRoot, "search", "secrets")
-
-		secKeyFile := filepath.Join(secDir, "searxng.env")
-		if fi, err := os.Stat(secKeyFile); err != nil || fi.Size() == 0 {
-			secretKeyBytes := make([]byte, 32)
-			_, _ = rand.Read(secretKeyBytes)
-			secretHex := fmt.Sprintf("%x", secretKeyBytes)
-			_ = os.WriteFile(secKeyFile, []byte(fmt.Sprintf("SEARXNG_SECRET=%s\n", secretHex)), 0664)
+		secretKeyBytes := make([]byte, 32)
+		_, _ = rand.Read(secretKeyBytes)
+		if err := writeFileIfMissingInRoot(root, "search/secrets/searxng.env", []byte(fmt.Sprintf("SEARXNG_SECRET=%x\n", secretKeyBytes)), 0664, ownerUID, ownerGID); err != nil {
+			return err
 		}
-		_ = exec.Command("chown", owner, secKeyFile).Run()
-		_ = exec.Command("chmod", "0664", secKeyFile).Run()
-
-		settingsFile := filepath.Join(cfgDir, "settings.yml")
-		if fi, err := os.Stat(settingsFile); err != nil || fi.Size() == 0 {
-			secretKeyBytes := make([]byte, 32)
-			_, _ = rand.Read(secretKeyBytes)
-			secretHex := fmt.Sprintf("%x", secretKeyBytes)
-			defaultSettings := fmt.Sprintf(`# SearXNG configuration for Allod
-use_default_settings: true
-general:
-  debug: false
-  instance_name: "Allod Search"
-server:
-  secret_key: "%s"
-  limiter: false
-  bind_address: "0.0.0.0"
-  port: 8080
-redis:
-  url: "redis://search-valkey:6379/0"
-search:
-  safe_search: 0
-  autocomplete: "google"
-ui:
-  infinite_scroll: true
-`, secretHex)
-			_ = os.WriteFile(settingsFile, []byte(defaultSettings), 0664)
+		settingsKey := make([]byte, 32)
+		_, _ = rand.Read(settingsKey)
+		defaultSettings := fmt.Sprintf("# SearXNG configuration for Allod\nuse_default_settings: true\ngeneral:\n  debug: false\n  instance_name: \"Allod Search\"\nserver:\n  secret_key: \"%x\"\n  limiter: false\n  bind_address: \"0.0.0.0\"\n  port: 8080\nredis:\n  url: \"redis://search-valkey:6379/0\"\nsearch:\n  safe_search: 0\n  autocomplete: \"google\"\nui:\n  infinite_scroll: true\n", settingsKey)
+		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0664, ownerUID, ownerGID); err != nil {
+			return err
 		}
-		_ = exec.Command("chown", owner, settingsFile).Run()
-		_ = exec.Command("chmod", "0664", settingsFile).Run()
 	} else if modID == "passwords" {
-		secDir := filepath.Join(storageRoot, "passwords", "secrets")
-		secFile := filepath.Join(secDir, "vaultwarden.env")
-		if fi, err := os.Stat(secFile); err != nil || fi.Size() == 0 {
-			tokenBytes := make([]byte, 24)
-			_, _ = rand.Read(tokenBytes)
-			tokenHex := fmt.Sprintf("%x", tokenBytes)
-			content := fmt.Sprintf(`# Vaultwarden Password Manager Configuration for Allod
-SIGNUPS_ALLOWED=true
-INVITATIONS_ALLOWED=true
-WEBSOCKET_ENABLED=true
-ROCKET_PORT=80
-ADMIN_TOKEN=%s
-`, tokenHex)
-			_ = os.WriteFile(secFile, []byte(content), 0664)
+		tokenBytes := make([]byte, 24)
+		_, _ = rand.Read(tokenBytes)
+		content := fmt.Sprintf("# Vaultwarden Password Manager Configuration for Allod\nSIGNUPS_ALLOWED=true\nINVITATIONS_ALLOWED=true\nWEBSOCKET_ENABLED=true\nROCKET_PORT=80\nADMIN_TOKEN=%x\n", tokenBytes)
+		if err := writeFileIfMissingInRoot(root, "passwords/secrets/vaultwarden.env", []byte(content), 0664, ownerUID, ownerGID); err != nil {
+			return err
 		}
-		_ = exec.Command("chown", owner, secFile).Run()
-		_ = exec.Command("chmod", "0664", secFile).Run()
 	}
 
 	return nil
