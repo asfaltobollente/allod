@@ -401,11 +401,6 @@ func TestInvalidArgumentRejection(t *testing.T) {
 			args:   map[string]interface{}{"username": "validuser", "password": ""},
 		},
 		{
-			name:   "snapshots.create invalid subvolume",
-			action: "snapshots.create",
-			args:   map[string]interface{}{"subvolume": "sub/../escaped"},
-		},
-		{
 			name:   "smart.read invalid disk",
 			action: "smart.read",
 			args:   map[string]interface{}{"disk": "sda;reboot"},

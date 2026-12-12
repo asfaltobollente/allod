@@ -39,9 +39,6 @@ var AllowedActions = []string{
 	"users.create",
 	"users.passwd",
 	"users.delete",
-	"firewall.apply",
-	"snapshots.create",
-	"snapshots.prune",
 	"smart.read",
 	"service.restart",
 	"storage.init",
@@ -1140,39 +1137,6 @@ func (s *Server) processRequest(req Request) Response {
 
 		return Response{Ok: true, Applied: !req.Plan, Plan: plan}
 
-	case "snapshots.create":
-		subvol, _ := req.Args["subvolume"].(string)
-		if subvol == "" {
-			subvol, _ = req.Args["subvol"].(string)
-		}
-		name, _ := req.Args["name"].(string)
-		readonly := true
-		if ro, ok := req.Args["readonly"].(bool); ok {
-			readonly = ro
-		}
-		storageRoot, _ := req.Args["storage_root"].(string)
-		return ExecuteSnapshotCreate(storageRoot, subvol, name, readonly, req.Plan)
-
-	case "snapshots.prune":
-		subvol, _ := req.Args["subvolume"].(string)
-		if subvol == "" {
-			subvol, _ = req.Args["subvol"].(string)
-		}
-		keep := 7
-		if k, ok := req.Args["keep"].(float64); ok && k > 0 {
-			keep = int(k)
-		} else if kInt, okI := req.Args["keep"].(int); okI && kInt > 0 {
-			keep = kInt
-		}
-		maxAgeHours := 0
-		if mah, ok := req.Args["max_age_hours"].(float64); ok && mah > 0 {
-			maxAgeHours = int(mah)
-		} else if mahInt, okI := req.Args["max_age_hours"].(int); okI && mahInt > 0 {
-			maxAgeHours = mahInt
-		}
-		storageRoot, _ := req.Args["storage_root"].(string)
-		return ExecuteSnapshotPrune(storageRoot, subvol, keep, maxAgeHours, req.Plan)
-
 	case "users.create":
 		username, ok := req.Args["username"].(string)
 		if !ok || !validNameRegex.MatchString(username) {
@@ -1354,9 +1318,6 @@ func (s *Server) processRequest(req Request) Response {
 		}
 
 		return Response{Ok: true, Applied: !req.Plan, Plan: plan}
-
-	case "firewall.apply":
-		return Response{Ok: true, Applied: !req.Plan, Plan: []string{"nftables reload /etc/allod/nftables.conf"}}
 
 	case "smart.read":
 		disk, ok := req.Args["disk"].(string)

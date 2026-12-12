@@ -53,9 +53,6 @@ The root helper operates exclusively on a closed whitelist of 26 actions defined
 | `users.create` | Create unprivileged Linux user for share authentication | `username` (regex) | `useradd -M -s /usr/sbin/nologin <user>`, `mkdir -p`, `chmod 0770` |
 | `users.passwd` | Alias for `shares.set_password` | `username` (regex), `password` (string) | `useradd` (if missing), `smbpasswd -a -s`, `chmod`, `chown`, `systemctl reload smbd` |
 | `users.delete` | Delete unprivileged family Linux user (without removing data) | `username` (regex) | Validates non-system `nologin`/`false` account with UID >= 1000, runs `userdel <user>` |
-| `firewall.apply` | Reload host firewall configuration *(planned stub)* | *(none)* | Validates input; planned: `nftables reload /etc/allod/nftables.conf` |
-| `snapshots.create` | Create read-only Btrfs snapshot | `subvolume` (optional regex), `name` (optional regex), `readonly` (bool) | Validates path; executes `btrfs subvolume snapshot [-r] <src> <dst>` under `.snapshots` |
-| `snapshots.prune` | Delete expired Btrfs snapshots | `subvolume` (optional regex), `keep` (int), `max_age_hours` (int) | Validates path; executes `btrfs subvolume delete` on expired snapshots |
 | `smart.read` | Query SMART health and telemetry of physical drive | `disk` (regex device / ID) | Validates input; executes `smartctl -a -j` and parses normalized JSON telemetry |
 | `service.restart` | Restart an allowed Allod systemd service | `unit` (regex from `AllowedServiceUnits`) | `systemctl restart <unit>` (no unprivileged binary replacement) |
 | `storage.init` | Format disks and create initial Btrfs pool structure | `disks` (list/string of regex devices), `mode` (`single`\|`raid1`), `mount` (allowed path), `user` (optional regex) | `umount`, `mkfs.btrfs`, `mount`, `mkdir -p`, `chmod`, `chown` |
@@ -103,27 +100,6 @@ The root helper operates exclusively on a closed whitelist of 26 actions defined
 * **Input & Validation**: `username` must match `^[a-zA-Z0-9_-]{1,64}$` and must not be a reserved or system account.
 * **Compromised Panel Impact**: Could create or deprovision family share/Linux accounts.
 * **Mitigations**: `users.create` sets `/usr/sbin/nologin` without home directory (`-M`). `users.delete` strictly refuses accounts unless `/etc/passwd` shows UID >= 1000 with a `nologin`/`false` shell, and runs `userdel` without `-r` so user data is never destroyed. `shares.user_del` removes Samba credentials (`smbpasswd -x`), strips `[username]` from `smb.conf`, removes group membership, and restarts `smbd`.
-* **Idempotency**: Yes.
-* **Support for `plan: true`**: Yes.
-
-### 6. `firewall.apply`
-* **Input & Validation**: No input parameters accepted.
-* **Implementation Status**: Planned / in development stub. Returns planned command; actual system execution will be enabled in an upcoming release.
-* **Mitigations**: Reloads strictly `/etc/allod/nftables.conf`, preventing arbitrary firewall rules from being injected via socket.
-* **Idempotency**: Yes.
-* **Support for `plan: true`**: Yes.
-
-### 7. `snapshots.create`
-* **Input & Validation**: `subvolume` and `name` must match `^[a-zA-Z0-9_-]{1,64}$`. Path validated to remain strictly within `/mnt/allod-storage` (or configured storage root).
-* **Implementation Status**: Fully implemented. Executes `btrfs subvolume snapshot [-r] <src> <dst>` under `/mnt/allod-storage/.snapshots`.
-* **Mitigations**: Strict path allowlist and safe naming regex prevent path traversal and arbitrary command injection.
-* **Idempotency**: Yes.
-* **Support for `plan: true`**: Yes.
-
-### 8. `snapshots.prune`
-* **Input & Validation**: Optional `subvolume` prefix filter, `keep` integer count (defaults to 7), and `max_age_hours`.
-* **Implementation Status**: Fully implemented. Inspects `/mnt/allod-storage/.snapshots`, sorts snapshots by age, and executes `btrfs subvolume delete` on snapshots exceeding retention.
-* **Mitigations**: Operates only on managed snapshot directories under `/mnt/allod-storage/.snapshots`.
 * **Idempotency**: Yes.
 * **Support for `plan: true`**: Yes.
 

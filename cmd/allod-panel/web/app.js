@@ -4416,10 +4416,6 @@ function closeFamilyModal() {
   if (modal) modal.classList.add('hidden');
 }
 
-function closeTriadUserModal() {
-  closeFamilyModal();
-}
-
 async function checkTriadServiceStatus() {
   const warnBanner = document.getElementById('family-warning-banner');
   const warnText = document.getElementById('family-warning-text');
@@ -4561,10 +4557,6 @@ async function loadFamilyMembers() {
   }
 }
 
-function loadTriadUsers() {
-  loadFamilyMembers();
-}
-
 async function submitCreateFamilyMember() {
   const fnInput = document.getElementById('family-first-name');
   const lnInput = document.getElementById('family-last-name');
@@ -4660,10 +4652,6 @@ async function submitCreateFamilyMember() {
       submitBtn.innerHTML = '🚀 <span>Crea Membro & Predisponi Allod</span>';
     }
   }
-}
-
-function executeCreateTriadUser() {
-  return submitCreateFamilyMember();
 }
 
 async function generateMemberResetLink(username) {
@@ -4876,10 +4864,6 @@ async function toggleFamilyUserPhotos(username, targetStatus) {
   } catch (err) {
     showAlert('Errore di connessione: ' + err.message, 'danger');
   }
-}
-
-function toggleTriadUserPhotos(username, targetStatus) {
-  return toggleFamilyUserPhotos(username, targetStatus);
 }
 
 // ==========================================
