@@ -4280,6 +4280,14 @@ WantedBy=default.target
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			// Optional body
 		}
+		if !req.ConfirmWipe {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{
+				Status:  "error",
+				Message: "Operazione distruttiva: confirm_wipe obbligatorio",
+			})
+			return
+		}
 
 		if len(req.Disks) == 0 {
 			topo := preflight.DetectStorageTopology()
@@ -4306,7 +4314,7 @@ WantedBy=default.target
 		}
 
 		client := helper.Client{SocketPath: "/run/allod/helper.sock"}
-		if err := client.InitStorage(req.Mode, req.Disks, req.Mount, os.Getenv("USER")); err != nil {
+		if err := client.InitStorage(req.Mode, req.Disks, req.Mount, os.Getenv("USER"), req.ConfirmWipe); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(PanelResponse{
 				Status:  "error",

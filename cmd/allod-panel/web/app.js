@@ -1162,30 +1162,6 @@ function renderOverview() {
   }
 }
 
-async function initStorageFromGUI() {
-  if (!confirm("Vuoi inizializzare/rimontare il pool Btrfs RAID 1 sui dischi fisici del NAS su /mnt/allod-storage?")) {
-    return;
-  }
-  showToast('Inizializzazione pool storage in corso tramite helper root...', 'info');
-  try {
-    const res = await fetch('/api/storage/init', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    const data = await res.json();
-    if (data.status === 'ok') {
-      showToast(data.message || 'Pool Btrfs inizializzato con successo!', 'success');
-      fetchStatus();
-      fetchModules();
-    } else {
-      showToast('Errore: ' + (data.message || 'Operazione fallita'), 'error');
-    }
-  } catch (err) {
-    showToast('Errore di connessione con il pannello: ' + err.message, 'error');
-  }
-}
-
 const moduleTechInfo = {
   en: {
     cloud: {
@@ -3500,7 +3476,7 @@ async function executeDangerStorageInit() {
     const res = await fetch('/api/storage/init', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
+      body: JSON.stringify({ confirm_wipe: true })
     });
     const data = await res.json();
     if (data.status === 'ok') {

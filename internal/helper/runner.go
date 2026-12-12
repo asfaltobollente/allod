@@ -17,7 +17,7 @@ type CommandRunner interface {
 	ApplyShare(name, path string) error
 	BindPhotos(username string, enabled bool) error
 	RestartService(unit string) error
-	InitStorage(mode string, disks []string, mountPoint, user string) error
+	InitStorage(mode string, disks []string, mountPoint, user string, confirmWipe bool) error
 	StorageDiagnostics(mountPoint string) (string, error)
 	ScanDatasets(storageRoot string, validUsers, selectedPaths []string, remoteQuotaGB int) (string, error)
 	SnapshotCreate(subvol, name string) error
@@ -148,13 +148,13 @@ func (c *Client) RestartService(unit string) error {
 }
 
 // InitStorage formats physical drives and creates the Btrfs pool on the specified mount point.
-func (c *Client) InitStorage(mode string, disks []string, mountPoint, user string) error {
+func (c *Client) InitStorage(mode string, disks []string, mountPoint, user string, confirmWipe bool) error {
 	res, err := c.Execute("storage.init", map[string]interface{}{
 		"mode":         mode,
 		"disks":        disks,
 		"mount":        mountPoint,
 		"user":         user,
-		"confirm_wipe": true,
+		"confirm_wipe": confirmWipe,
 	}, false)
 	if err != nil {
 		return fmt.Errorf("helper connection error: %w", err)

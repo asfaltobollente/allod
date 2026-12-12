@@ -77,7 +77,7 @@ func TestCommandRunnerMethods(t *testing.T) {
 	if err := client.RestartService("allod-helperd"); err != nil {
 		t.Errorf("RestartService failed: %v", err)
 	}
-	if err := client.InitStorage("single", []string{"/dev/sdb"}, "/mnt/storage", "allod"); err != nil {
+	if err := client.InitStorage("single", []string{"/dev/sdb"}, "/mnt/storage", "allod", true); err != nil {
 		t.Errorf("InitStorage failed: %v", err)
 	}
 	out, err := client.StorageDiagnostics("/mnt/storage")
