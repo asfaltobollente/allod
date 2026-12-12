@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/url"
@@ -2868,6 +2869,36 @@ func defaultDataOwner() string {
 	return "root"
 }
 
+// hardenModuleSecretsInRoot locks <modID>/secrets and any files inside (plus search/config/settings.yml)
+// to 0750/0640 owned by ownerUID:allodGID without following symlinks.
+func hardenModuleSecretsInRoot(root *os.Root, modID string, ownerUID, allodGID int) {
+	secRel := modID + "/secrets"
+	if fi, err := root.Lstat(secRel); err == nil && fi.IsDir() && fi.Mode()&os.ModeSymlink == 0 {
+		_ = ensureDirInRoot(root, secRel, 0750|os.ModeSetgid, ownerUID, allodGID)
+		_ = fs.WalkDir(root.FS(), secRel, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || p == secRel || d.Type()&fs.ModeSymlink != 0 {
+				return nil
+			}
+			if ownerUID >= 0 || allodGID >= 0 {
+				_ = root.Lchown(p, ownerUID, allodGID)
+			}
+			if d.IsDir() {
+				logFsErr("chmod", p, root.Chmod(p, 0750|os.ModeSetgid))
+			} else if d.Type().IsRegular() {
+				logFsErr("chmod", p, root.Chmod(p, 0640))
+			}
+			return nil
+		})
+	}
+	if modID == "search" {
+		settingsRel := "search/config/settings.yml"
+		if fi, err := root.Lstat(settingsRel); err == nil && fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0 {
+			logFsErr("chmod", settingsRel, root.Chmod(settingsRel, 0640))
+			logFsErr("chown", settingsRel, root.Chown(settingsRel, ownerUID, allodGID))
+		}
+	}
+}
+
 // PrepareModuleStorage initializes all required storage directories and config templates
 // for a module under the storage root with group permissions (2775 root:allod-data).
 func PrepareModuleStorage(storageRoot, modID string, clean bool) error {
@@ -2913,6 +2944,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 	}
 	defer root.Close()
 	ownerUID, ownerGID := lookupOwnerIDs(owner)
+	_, allodGID := lookupOwnerIDs(":allod")
 
 	if clean {
 		if fi, err := root.Lstat(modID); err == nil && fi.IsDir() {
@@ -2967,6 +2999,12 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 			filepath.Join(storageRoot, "search", "valkey"),
 			filepath.Join(storageRoot, "search", "secrets"),
 		}
+	case "network":
+		dirs = []string{
+			filepath.Join(storageRoot, "network"),
+			filepath.Join(storageRoot, "network", "netbird"),
+			filepath.Join(storageRoot, "network", "secrets"),
+		}
 	case "odysseus":
 		dirs = []string{
 			filepath.Join(storageRoot, "odysseus"),
@@ -3010,23 +3048,25 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 	if modID == "search" {
 		secretKeyBytes := make([]byte, 32)
 		_, _ = rand.Read(secretKeyBytes)
-		if err := writeFileIfMissingInRoot(root, "search/secrets/searxng.env", []byte(fmt.Sprintf("SEARXNG_SECRET=%x\n", secretKeyBytes)), 0664, ownerUID, ownerGID); err != nil {
+		if err := writeFileIfMissingInRoot(root, "search/secrets/searxng.env", []byte(fmt.Sprintf("SEARXNG_SECRET=%x\n", secretKeyBytes)), 0640, ownerUID, allodGID); err != nil {
 			return err
 		}
 		settingsKey := make([]byte, 32)
 		_, _ = rand.Read(settingsKey)
 		defaultSettings := fmt.Sprintf("# SearXNG configuration for Allod\nuse_default_settings: true\ngeneral:\n  debug: false\n  instance_name: \"Allod Search\"\nserver:\n  secret_key: \"%x\"\n  limiter: false\n  bind_address: \"0.0.0.0\"\n  port: 8080\nredis:\n  url: \"redis://search-valkey:6379/0\"\nsearch:\n  safe_search: 0\n  autocomplete: \"google\"\nui:\n  infinite_scroll: true\n", settingsKey)
-		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0664, ownerUID, ownerGID); err != nil {
+		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0640, ownerUID, allodGID); err != nil {
 			return err
 		}
 	} else if modID == "passwords" {
 		tokenBytes := make([]byte, 24)
 		_, _ = rand.Read(tokenBytes)
 		content := fmt.Sprintf("# Vaultwarden Password Manager Configuration for Allod\nSIGNUPS_ALLOWED=true\nINVITATIONS_ALLOWED=true\nWEBSOCKET_ENABLED=true\nROCKET_PORT=80\nADMIN_TOKEN=%x\n", tokenBytes)
-		if err := writeFileIfMissingInRoot(root, "passwords/secrets/vaultwarden.env", []byte(content), 0664, ownerUID, ownerGID); err != nil {
+		if err := writeFileIfMissingInRoot(root, "passwords/secrets/vaultwarden.env", []byte(content), 0640, ownerUID, allodGID); err != nil {
 			return err
 		}
 	}
+
+	hardenModuleSecretsInRoot(root, modID, ownerUID, allodGID)
 
 	return nil
 }

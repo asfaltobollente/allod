@@ -1349,7 +1349,7 @@ func TestEnsureUserShareDirRefusesSymlink(t *testing.T) {
 
 func TestPrepareModuleStorageAndOdysseusPerms(t *testing.T) {
 	tmp := t.TempDir()
-	for _, mod := range []string{"passwords", "search", "odysseus"} {
+	for _, mod := range []string{"passwords", "search", "odysseus", "cloud", "photos", "network"} {
 		if err := PrepareModuleStorage(tmp, mod, false); err != nil {
 			t.Fatalf("PrepareModuleStorage(%s) failed: %v", mod, err)
 		}
@@ -1364,6 +1364,48 @@ func TestPrepareModuleStorageAndOdysseusPerms(t *testing.T) {
 	} {
 		if _, err := os.Stat(expected); err != nil {
 			t.Errorf("expected path %s to exist: %v", expected, err)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		for _, secDir := range []string{
+			filepath.Join(tmp, "passwords", "secrets"),
+			filepath.Join(tmp, "search", "secrets"),
+			filepath.Join(tmp, "odysseus", "secrets"),
+			filepath.Join(tmp, "cloud", "secrets"),
+			filepath.Join(tmp, "photos", "secrets"),
+			filepath.Join(tmp, "network", "secrets"),
+		} {
+			fi, err := os.Stat(secDir)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", secDir, err)
+			}
+			if fi.Mode().Perm() != 0750 {
+				t.Errorf("expected 0750 on %s, got %04o", secDir, fi.Mode().Perm())
+			}
+		}
+		for _, secFile := range []string{
+			filepath.Join(tmp, "passwords", "secrets", "vaultwarden.env"),
+			filepath.Join(tmp, "search", "secrets", "searxng.env"),
+			filepath.Join(tmp, "search", "config", "settings.yml"),
+		} {
+			fi, err := os.Stat(secFile)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", secFile, err)
+			}
+			if fi.Mode().Perm() != 0640 {
+				t.Errorf("expected 0640 on %s, got %04o", secFile, fi.Mode().Perm())
+			}
+		}
+		for _, odySub := range []string{"models", "local", "chroma", "data", "logs"} {
+			p := filepath.Join(tmp, "odysseus", odySub)
+			fi, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", p, err)
+			}
+			if fi.Mode().Perm() != 0777 {
+				t.Errorf("expected 0777 preserved on %s, got %04o", p, fi.Mode().Perm())
+			}
 		}
 	}
 }

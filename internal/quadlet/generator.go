@@ -112,23 +112,41 @@ func GetInternalPort(externalPort int) int {
 	return externalPort + 20000
 }
 
-// EnsureModuleSecret ensures that <storage>/<module>/secrets/<key>.env exists with mode 0600 (dir 0700).
+// EnsureModuleSecret ensures that <storage>/<module>/secrets/<key>.env exists with mode 0640 (dir 0750).
 // If it does not exist, but existing DB data exists, it migrates using legacy credentials.
 // Otherwise it generates a 32-character random alphanumeric secret.
 func EnsureModuleSecret(module, key, legacyValue string) error {
 	return ensureModuleSecret(module, key, legacyValue)
 }
 
+func formatChmodMode(perm os.FileMode) string {
+	mode := perm.Perm()
+	if perm&os.ModeSetgid != 0 {
+		return fmt.Sprintf("2%03o", mode)
+	}
+	return fmt.Sprintf("%04o", mode)
+}
+
+func chmodSecretFile(secFile string) {
+	_ = os.Chmod(secFile, 0640)
+	_ = exec.Command("chgrp", "allod", secFile).Run()
+	_ = exec.Command("sg", "allod", "-c", fmt.Sprintf("chmod 0640 '%s'", secFile)).Run()
+	_ = exec.Command("podman", "unshare", "chmod", "0640", secFile).Run()
+}
+
+func createSecretDirWithFallback(secDir string) {
+	createDirWithFallback(secDir, 0750|os.ModeSetgid)
+	_ = exec.Command("chgrp", "allod", secDir).Run()
+}
+
 func ensureModuleSecret(module, key, legacyValue string) error {
 	resBaseDir := ResolvedStorageBaseDir()
 	createDirWithFallback(filepath.Join(resBaseDir, module), 0775)
 	secDir := filepath.Join(resBaseDir, module, "secrets")
-	createDirWithFallback(secDir, 0775)
+	createSecretDirWithFallback(secDir)
 	secFile := filepath.Join(secDir, key+".env")
 	if fi, err := os.Stat(secFile); err == nil && fi.Size() > 0 {
-		_ = os.Chmod(secFile, 0664)
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod 0664 '%s'", secFile)).Run()
-		_ = exec.Command("podman", "unshare", "chmod", "0664", secFile).Run()
+		chmodSecretFile(secFile)
 		return nil
 	}
 
@@ -160,14 +178,14 @@ func ensureModuleSecret(module, key, legacyValue string) error {
 		envContent = fmt.Sprintf("PASSWORD=%s\n", password)
 	}
 
-	return writeFileWithFallback(secFile, []byte(envContent), 0664)
+	return writeFileWithFallback(secFile, []byte(envContent), 0640)
 }
 
 func ensureOdysseusSecret() error {
 	resBaseDir := ResolvedStorageBaseDir()
 	createDirWithFallback(filepath.Join(resBaseDir, "odysseus"), 0775)
 	secDir := filepath.Join(resBaseDir, "odysseus", "secrets")
-	createDirWithFallback(secDir, 0775)
+	createSecretDirWithFallback(secDir)
 
 	for _, sub := range []string{"models", "local", "chroma", "data", "logs"} {
 		subDir := filepath.Join(resBaseDir, "odysseus", sub)
@@ -179,9 +197,7 @@ func ensureOdysseusSecret() error {
 
 	secFile := filepath.Join(secDir, "odysseus.env")
 	if fi, err := os.Stat(secFile); err == nil && fi.Size() > 0 {
-		_ = os.Chmod(secFile, 0664)
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod 0664 '%s'", secFile)).Run()
-		_ = exec.Command("podman", "unshare", "chmod", "0664", secFile).Run()
+		chmodSecretFile(secFile)
 		return nil
 	}
 
@@ -209,7 +225,7 @@ ODYSSEUS_ADMIN_USER=admin
 # Lightweight Local Embeddings (ONNX CPU, low footprint)
 FASTEMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
 `
-	return writeFileWithFallback(secFile, []byte(defaultContent), 0664)
+	return writeFileWithFallback(secFile, []byte(defaultContent), 0640)
 }
 
 func ensurePasswordsSecret() error {
@@ -217,12 +233,10 @@ func ensurePasswordsSecret() error {
 	createDirWithFallback(filepath.Join(resBaseDir, "passwords"), 0775)
 	createDirWithFallback(filepath.Join(resBaseDir, "passwords", "data"), 0775)
 	secDir := filepath.Join(resBaseDir, "passwords", "secrets")
-	createDirWithFallback(secDir, 0775)
+	createSecretDirWithFallback(secDir)
 	secFile := filepath.Join(secDir, "vaultwarden.env")
 	if fi, err := os.Stat(secFile); err == nil && fi.Size() > 0 {
-		_ = os.Chmod(secFile, 0664)
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod 0664 '%s'", secFile)).Run()
-		_ = exec.Command("podman", "unshare", "chmod", "0664", secFile).Run()
+		chmodSecretFile(secFile)
 		return nil
 	}
 
@@ -246,7 +260,7 @@ ROCKET_PORT=80
 ADMIN_TOKEN=%s
 `, adminToken)
 
-	return writeFileWithFallback(secFile, []byte(defaultContent), 0664)
+	return writeFileWithFallback(secFile, []byte(defaultContent), 0640)
 }
 
 func ensureSearchConfig() error {
@@ -256,27 +270,23 @@ func ensureSearchConfig() error {
 	valkeyDir := filepath.Join(resBaseDir, "search", "valkey")
 	createDirWithFallback(filepath.Join(resBaseDir, "search"), 0775)
 	createDirWithFallback(cfgDir, 0775)
-	createDirWithFallback(secDir, 0775)
+	createSecretDirWithFallback(secDir)
 	createDirWithFallback(valkeyDir, 0775)
 
 	secKeyFile := filepath.Join(secDir, "searxng.env")
 	if fi, err := os.Stat(secKeyFile); err == nil && fi.Size() > 0 {
-		_ = os.Chmod(secKeyFile, 0664)
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod 0664 '%s'", secKeyFile)).Run()
-		_ = exec.Command("podman", "unshare", "chmod", "0664", secKeyFile).Run()
+		chmodSecretFile(secKeyFile)
 	} else {
 		secretKeyBytes := make([]byte, 32)
 		_, _ = rand.Read(secretKeyBytes)
 		secretHex := fmt.Sprintf("%x", secretKeyBytes)
 		content := fmt.Sprintf("SEARXNG_SECRET=%s\n", secretHex)
-		_ = writeFileWithFallback(secKeyFile, []byte(content), 0664)
+		_ = writeFileWithFallback(secKeyFile, []byte(content), 0640)
 	}
 
 	settingsFile := filepath.Join(cfgDir, "settings.yml")
 	if fi, err := os.Stat(settingsFile); err == nil && fi.Size() > 0 {
-		_ = os.Chmod(settingsFile, 0664)
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod 0664 '%s'", settingsFile)).Run()
-		_ = exec.Command("podman", "unshare", "chmod", "0664", settingsFile).Run()
+		chmodSecretFile(settingsFile)
 	} else {
 		secretKeyBytes := make([]byte, 32)
 		_, _ = rand.Read(secretKeyBytes)
@@ -299,34 +309,48 @@ search:
 ui:
   infinite_scroll: true
 `, secretHex)
-		_ = writeFileWithFallback(settingsFile, []byte(defaultSettings), 0664)
+		_ = writeFileWithFallback(settingsFile, []byte(defaultSettings), 0640)
 	}
 	return nil
 }
 
 func createDirWithFallback(path string, perm os.FileMode) {
+	modeStr := formatChmodMode(perm)
+	fallbackGroup := "allod-data"
+	if perm.Perm()&0027 == 0 {
+		fallbackGroup = "allod"
+	}
 	if err := os.MkdirAll(path, perm); err != nil {
-		_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("mkdir -p '%s' && chmod 2775 '%s'", path, path)).Run()
+		_ = exec.Command("sg", fallbackGroup, "-c", fmt.Sprintf("mkdir -p '%s' && chmod %s '%s'", path, modeStr, path)).Run()
 		_ = exec.Command("podman", "unshare", "mkdir", "-p", path).Run()
-		_ = exec.Command("podman", "unshare", "chmod", fmt.Sprintf("%o", perm), path).Run()
+		_ = exec.Command("podman", "unshare", "chmod", modeStr, path).Run()
 	} else {
 		if err := os.Chmod(path, perm); err != nil {
-			_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod %o '%s'", perm, path)).Run()
-			_ = exec.Command("podman", "unshare", "chmod", fmt.Sprintf("%o", perm), path).Run()
+			_ = exec.Command("sg", fallbackGroup, "-c", fmt.Sprintf("chmod %s '%s'", modeStr, path)).Run()
+			_ = exec.Command("podman", "unshare", "chmod", modeStr, path).Run()
 		}
 	}
 }
 
 func writeFileWithFallback(path string, content []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	createDirWithFallback(dir, 0775)
+	if filepath.Base(dir) == "secrets" {
+		createSecretDirWithFallback(dir)
+	} else {
+		createDirWithFallback(dir, 0775)
+	}
+	modeStr := formatChmodMode(perm)
+	fallbackGroup := "allod-data"
+	if perm.Perm()&0027 == 0 || filepath.Base(dir) == "secrets" {
+		fallbackGroup = "allod"
+	}
 	if err := os.WriteFile(path, content, perm); err != nil {
-		// Fallback 1: write via sg allod-data
-		cmd := exec.Command("sg", "allod-data", "-c", fmt.Sprintf("cat > '%s' && chmod %o '%s'", path, perm, path))
+		// Fallback 1: write via sg
+		cmd := exec.Command("sg", fallbackGroup, "-c", fmt.Sprintf("cat > '%s' && chmod %s '%s'", path, modeStr, path))
 		cmd.Stdin = bytes.NewReader(content)
 		if errSG := cmd.Run(); errSG != nil {
 			// Fallback 2: write via podman unshare
-			cmd2 := exec.Command("podman", "unshare", "sh", "-c", fmt.Sprintf("cat > '%s' && chmod %o '%s'", path, perm, path))
+			cmd2 := exec.Command("podman", "unshare", "sh", "-c", fmt.Sprintf("cat > '%s' && chmod %s '%s'", path, modeStr, path))
 			cmd2.Stdin = bytes.NewReader(content)
 			if errPodman := cmd2.Run(); errPodman != nil {
 				return fmt.Errorf("failed to write %s: %v (sg: %v, podman: %v)", path, err, errSG, errPodman)
@@ -334,9 +358,12 @@ func writeFileWithFallback(path string, content []byte, perm os.FileMode) error 
 		}
 	} else {
 		if err := os.Chmod(path, perm); err != nil {
-			_ = exec.Command("sg", "allod-data", "-c", fmt.Sprintf("chmod %o '%s'", perm, path)).Run()
-			_ = exec.Command("podman", "unshare", "chmod", fmt.Sprintf("%o", perm), path).Run()
+			_ = exec.Command("sg", fallbackGroup, "-c", fmt.Sprintf("chmod %s '%s'", modeStr, path)).Run()
+			_ = exec.Command("podman", "unshare", "chmod", modeStr, path).Run()
 		}
+	}
+	if fallbackGroup == "allod" {
+		_ = exec.Command("chgrp", "allod", path).Run()
 	}
 	return nil
 }
@@ -453,7 +480,11 @@ func EnsureStorageDirectories(modID string) {
 	}
 
 	for _, d := range dirs {
-		createDirWithFallback(d, 0775)
+		if filepath.Base(d) == "secrets" {
+			createSecretDirWithFallback(d)
+		} else {
+			createDirWithFallback(d, 0775)
+		}
 	}
 
 	switch modID {

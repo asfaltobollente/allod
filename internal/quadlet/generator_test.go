@@ -3,6 +3,7 @@ package quadlet
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -641,6 +642,17 @@ func TestSearchModuleQuadlet(t *testing.T) {
 	settingsStr := string(settingsBytes)
 	if !strings.Contains(settingsStr, "secret_key:") || !strings.Contains(settingsStr, "redis://search-valkey:6379/0") {
 		t.Errorf("expected secret_key and redis url in settings.yml, got:\n%s", settingsStr)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(tempDir, "search", "secrets")); err == nil && fi.Mode().Perm() != 0750 {
+			t.Errorf("expected search/secrets 0750, got %04o", fi.Mode().Perm())
+		}
+		if fi, err := os.Stat(filepath.Join(tempDir, "search", "secrets", "searxng.env")); err == nil && fi.Mode().Perm() != 0640 {
+			t.Errorf("expected searxng.env 0640, got %04o", fi.Mode().Perm())
+		}
+		if fi, err := os.Stat(settingsFile); err == nil && fi.Mode().Perm() != 0640 {
+			t.Errorf("expected settings.yml 0640, got %04o", fi.Mode().Perm())
+		}
 	}
 }
 
