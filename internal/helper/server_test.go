@@ -1425,3 +1425,69 @@ func TestFindImmichPhotosSourceNoSingleUUIDFallbackWithManyUsers(t *testing.T) {
 		t.Fatalf("SECURITY: findImmichPhotosSource fell back to lone UUID %s with 2 users: %s", loneUUID, got)
 	}
 }
+
+func TestRemoveSambaSection(t *testing.T) {
+	input := "[global]\n   workgroup = WORKGROUP\n\n[shares]\n   path = /mnt/allod-storage/shares\n\n[alice]\n   path = /mnt/allod-storage/shares/alice\n   valid users = alice\n\n[bob]\n   path = /mnt/allod-storage/shares/bob\n   valid users = bob\n"
+	out := RemoveSambaSection(input, "alice")
+	if strings.Contains(out, "[alice]") || strings.Contains(out, "valid users = alice") {
+		t.Fatalf("expected [alice] to be removed, got:\n%s", out)
+	}
+	if !strings.Contains(out, "[global]") || !strings.Contains(out, "[shares]") || !strings.Contains(out, "[bob]") {
+		t.Fatalf("expected [global], [shares], and [bob] to remain, got:\n%s", out)
+	}
+	if out2 := RemoveSambaSection(out, "alice"); out2 != out {
+		t.Fatalf("expected RemoveSambaSection to be idempotent")
+	}
+	if gOut := RemoveSambaSection(input, "global"); gOut != input {
+		t.Fatalf("expected RemoveSambaSection never to remove [global]")
+	}
+}
+
+func TestIsFamilyAccountIn(t *testing.T) {
+	passwd := strings.Join([]string{
+		"root:x:0:0::/root:/bin/bash",
+		"marco:x:1000:1000::/home/marco:/bin/bash",
+		"mario:x:1001:1001::/home/mario:/usr/sbin/nologin",
+		"anna:x:1002:1002::/home/anna:/bin/false",
+	}, "\n")
+
+	if !isFamilyAccountIn(passwd, "mario") {
+		t.Errorf("expected mario (uid 1001, nologin) to be a family account")
+	}
+	if !isFamilyAccountIn(passwd, "anna") {
+		t.Errorf("expected anna (uid 1002, false) to be a family account")
+	}
+	if isFamilyAccountIn(passwd, "marco") {
+		t.Errorf("expected marco (uid 1000, /bin/bash) NOT to be a family account")
+	}
+	if isFamilyAccountIn(passwd, "root") {
+		t.Errorf("expected root NOT to be a family account")
+	}
+	if isFamilyAccountIn(passwd, "missing") {
+		t.Errorf("expected missing user NOT to be a family account")
+	}
+}
+
+func TestUsersDeleteRejectsRoot(t *testing.T) {
+	s := &Server{}
+	res := s.processRequest(Request{
+		Action: "users.delete",
+		Plan:   true,
+		Args:   map[string]interface{}{"username": "root"},
+	})
+	if res.Ok {
+		t.Fatalf("users.delete accepted 'root'")
+	}
+}
+
+func TestSharesUserDelRejectsReserved(t *testing.T) {
+	s := &Server{}
+	res := s.processRequest(Request{
+		Action: "shares.user_del",
+		Plan:   true,
+		Args:   map[string]interface{}{"username": "shares"},
+	})
+	if res.Ok {
+		t.Fatalf("shares.user_del accepted reserved name 'shares'")
+	}
+}

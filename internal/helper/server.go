@@ -33,8 +33,10 @@ var AllowedActions = []string{
 	"shares.bind_photos",
 	"shares.set_password",
 	"shares.verify_password",
+	"shares.user_del",
 	"users.create",
 	"users.passwd",
+	"users.delete",
 	"firewall.apply",
 	"snapshots.create",
 	"snapshots.prune",
@@ -157,6 +159,65 @@ func isSystemAccount(name string) bool {
 		return false
 	}
 	return isSystemAccountIn(string(data), name)
+}
+
+func isFamilyAccountIn(passwdContent, name string) bool {
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return false
+	}
+	for _, line := range strings.Split(passwdContent, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) < 7 {
+			continue
+		}
+		if parts[0] == target {
+			uid, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+			if err != nil || uid < 1000 {
+				return false
+			}
+			shell := strings.TrimSpace(parts[6])
+			return strings.HasSuffix(shell, "nologin") || strings.HasSuffix(shell, "false")
+		}
+	}
+	return false
+}
+
+// RemoveSambaSection removes the [section] block from an smb.conf string, leaving
+// everything else untouched. Never removes [global].
+func RemoveSambaSection(content, section string) string {
+	target := strings.TrimSpace(section)
+	if target == "" || strings.EqualFold(target, "global") {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	var out []string
+	inTarget := false
+	removed := false
+	for _, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			secName := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			if strings.EqualFold(secName, target) {
+				inTarget = true
+				removed = true
+				continue
+			}
+			inTarget = false
+		}
+		if inTarget {
+			continue
+		}
+		out = append(out, l)
+	}
+	if !removed {
+		return content
+	}
+	return strings.Join(out, "\n")
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -1217,6 +1278,75 @@ func (s *Server) processRequest(req Request) Response {
 			return Response{Ok: true, Applied: true, Plan: plan, Output: "invalid"}
 		}
 		return Response{Ok: true, Applied: false, Plan: plan}
+
+	case "shares.user_del":
+		username, ok := req.Args["username"].(string)
+		if !ok || !validNameRegex.MatchString(username) {
+			return Response{Ok: false, Error: "Invalid or missing 'username'"}
+		}
+		if isReservedAccountName(username) {
+			return Response{Ok: false, Error: "Username not allowed (reserved account)"}
+		}
+
+		plan := []string{
+			fmt.Sprintf("smbpasswd -x %s", username),
+			fmt.Sprintf("remove [%s] from smb.conf", username),
+			fmt.Sprintf("gpasswd -d %s allod-data", username),
+			"systemctl restart smbd",
+		}
+
+		if !req.Plan {
+			smbpasswdBin := resolveExecutable("smbpasswd", "/usr/bin/smbpasswd", "/bin/smbpasswd")
+			if out, err := exec.Command(smbpasswdBin, "-x", username).CombinedOutput(); err != nil {
+				outLower := strings.ToLower(string(out))
+				if !strings.Contains(outLower, "failed to find entry") &&
+					!strings.Contains(outLower, "does not exist") &&
+					!strings.Contains(outLower, "not found") {
+					return Response{Ok: false, Error: fmt.Sprintf("smbpasswd -x error: %v (%s)", err, strings.TrimSpace(string(out)))}
+				}
+			}
+
+			smbConf := "/etc/samba/smb.conf"
+			if content, err := os.ReadFile(smbConf); err == nil {
+				updated := RemoveSambaSection(string(content), username)
+				updated = PatchSambaConfig(updated)
+				if err := writeFileAtomic(smbConf, []byte(updated), 0644); err != nil {
+					return Response{Ok: false, Error: fmt.Sprintf("Failed to write smb.conf: %v", err)}
+				}
+			}
+
+			gpasswdBin := resolveExecutable("gpasswd", "/usr/bin/gpasswd", "/bin/gpasswd")
+			_ = exec.Command(gpasswdBin, "-d", username, "allod-data").Run()
+			_ = exec.Command(gpasswdBin, "-d", username, "allod").Run()
+
+			systemctlBin := resolveExecutable("systemctl", "/bin/systemctl", "/usr/bin/systemctl")
+			_ = exec.Command(systemctlBin, "restart", "smbd").Run()
+		}
+
+		return Response{Ok: true, Applied: !req.Plan, Plan: plan}
+
+	case "users.delete":
+		username, ok := req.Args["username"].(string)
+		if !ok || !validNameRegex.MatchString(username) {
+			return Response{Ok: false, Error: "Invalid or missing 'username'"}
+		}
+		if isReservedAccountName(username) {
+			return Response{Ok: false, Error: "Username not allowed (reserved account)"}
+		}
+		passwdBytes, errPasswd := os.ReadFile("/etc/passwd")
+		if errPasswd != nil || !isFamilyAccountIn(string(passwdBytes), username) {
+			return Response{Ok: false, Error: "refusing to delete a non-family account"}
+		}
+
+		plan := []string{fmt.Sprintf("userdel %s", username)}
+		if !req.Plan {
+			userdelBin := resolveExecutable("userdel", "/usr/sbin/userdel", "/sbin/userdel", "/bin/userdel")
+			if out, err := exec.Command(userdelBin, username).CombinedOutput(); err != nil {
+				return Response{Ok: false, Error: fmt.Sprintf("userdel error: %v (%s)", err, strings.TrimSpace(string(out)))}
+			}
+		}
+
+		return Response{Ok: true, Applied: !req.Plan, Plan: plan}
 
 	case "firewall.apply":
 		return Response{Ok: true, Applied: !req.Plan, Plan: []string{"nftables reload /etc/allod/nftables.conf"}}

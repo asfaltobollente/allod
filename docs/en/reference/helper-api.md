@@ -49,8 +49,10 @@ The root helper operates exclusively on a closed whitelist of 26 actions defined
 | `shares.bind_photos` | Bind-mount Immich photo library into Samba shares | `username` (optional regex), `enabled` (bool) | `mkdir -p`, `mount --bind`, `umount`, `chmod` |
 | `shares.set_password` | Configure Samba password and private share for user | `username` (regex), `password` (string) | `useradd` (if missing), `smbpasswd -a -s`, `chmod`, `chown`, `systemctl reload smbd` |
 | `shares.verify_password` | Verify if password matches user's Samba credentials | `username` (regex), `password` (string) | `pdbedit -u <user> -w`, validates NT-Hash in-memory |
+| `shares.user_del` | Remove user from Samba credentials, `smb.conf`, and `allod-data` | `username` (regex) | `smbpasswd -x <user>`, removes `[<user>]` from `smb.conf`, `gpasswd -d`, restarts `smbd` |
 | `users.create` | Create unprivileged Linux user for share authentication | `username` (regex) | `useradd -M -s /usr/sbin/nologin <user>`, `mkdir -p`, `chmod 0770` |
 | `users.passwd` | Alias for `shares.set_password` | `username` (regex), `password` (string) | `useradd` (if missing), `smbpasswd -a -s`, `chmod`, `chown`, `systemctl reload smbd` |
+| `users.delete` | Delete unprivileged family Linux user (without removing data) | `username` (regex) | Validates non-system `nologin`/`false` account with UID >= 1000, runs `userdel <user>` |
 | `firewall.apply` | Reload host firewall configuration *(planned stub)* | *(none)* | Validates input; planned: `nftables reload /etc/allod/nftables.conf` |
 | `snapshots.create` | Create read-only Btrfs snapshot | `subvolume` (optional regex), `name` (optional regex), `readonly` (bool) | Validates path; executes `btrfs subvolume snapshot [-r] <src> <dst>` under `.snapshots` |
 | `snapshots.prune` | Delete expired Btrfs snapshots | `subvolume` (optional regex), `keep` (int), `max_age_hours` (int) | Validates path; executes `btrfs subvolume delete` on expired snapshots |
@@ -97,11 +99,11 @@ The root helper operates exclusively on a closed whitelist of 26 actions defined
 * **Idempotency**: Yes, updates existing passwords or registers users transparently.
 * **Support for `plan: true`**: Yes.
 
-### 4. `users.create`
-* **Input & Validation**: `username` must match `^[a-zA-Z0-9_-]{1,64}$`.
-* **Compromised Panel Impact**: Could create unprivileged Linux accounts.
-* **Mitigations**: Created strictly as system accounts without home directory (`-M`) and with `/usr/sbin/nologin`.
-* **Idempotency**: Yes, succeeds if the user already exists.
+### 4. `users.create`, `users.delete` & `shares.user_del`
+* **Input & Validation**: `username` must match `^[a-zA-Z0-9_-]{1,64}$` and must not be a reserved or system account.
+* **Compromised Panel Impact**: Could create or deprovision family share/Linux accounts.
+* **Mitigations**: `users.create` sets `/usr/sbin/nologin` without home directory (`-M`). `users.delete` strictly refuses accounts unless `/etc/passwd` shows UID >= 1000 with a `nologin`/`false` shell, and runs `userdel` without `-r` so user data is never destroyed. `shares.user_del` removes Samba credentials (`smbpasswd -x`), strips `[username]` from `smb.conf`, removes group membership, and restarts `smbd`.
+* **Idempotency**: Yes.
 * **Support for `plan: true`**: Yes.
 
 ### 6. `firewall.apply`
