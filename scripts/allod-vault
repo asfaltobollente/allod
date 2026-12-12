@@ -7,13 +7,12 @@ set -euo pipefail
 
 STORAGE_DIR="/var/lib/allod-vault"
 CONF_FILE="/etc/allod-vault.conf"
-VERSION="1.2.0"
+VERSION="1.3.0"
 
-# Carica configurazione salvata se presente
+# Carica configurazione salvata in modo sicuro (senza eseguire codice arbitrario)
 PEER_HOST=""
 if [[ -f "$CONF_FILE" ]]; then
-  # shellcheck source=/dev/null
-  source "$CONF_FILE" 2>/dev/null || true
+  PEER_HOST=$(grep -E '^PEER_HOST="[0-9a-fA-F:.]+"$' "$CONF_FILE" 2>/dev/null | head -n1 | cut -d'"' -f2 || true)
 fi
 
 case "${1:-status}" in
@@ -104,39 +103,64 @@ case "${1:-status}" in
     ;;
 
   update)
-    PEER_TARGET="${2:-${PEER_HOST:-}}"
-    if [[ -z "$PEER_TARGET" ]]; then
-      if command -v netbird >/dev/null 2>&1; then
-        PEER_TARGET=$(netbird status 2>/dev/null | grep -oP '100\.\d+\.\d+\.\d+' | head -n 1 || echo "")
-      fi
+    AUTO_YES="${3:-}"
+    if [[ "${2:-}" == "--yes" ]]; then
+      PEER_TARGET="${PEER_HOST:-}"
+      AUTO_YES="--yes"
+    else
+      PEER_TARGET="${2:-${PEER_HOST:-}}"
     fi
     PEER_TARGET=$(echo "${PEER_TARGET:-}" | cut -d':' -f1 | tr -d '[]')
-    
+
     if [[ -z "$PEER_TARGET" ]]; then
-      echo -e "\033[0;31mErrore: Nessun IP del nodo Allod primario rilevato o specificato.\033[0m"
-      echo "Uso: sudo allod-vault update <ip-peer-mesh>"
+      echo -e "\033[0;31mErrore: Nessun IP del nodo Allod primario specificato o configurato.\033[0m"
+      echo "Uso: sudo allod-vault update <ip-peer-mesh> [--yes]"
       exit 1
     fi
 
-    echo -e "Scaricamento aggiornamento CLI da \033[1;36mhttp://${PEER_TARGET}:8080/api/vault/cli.sh\033[0m..."
+    if [[ ! "$PEER_TARGET" =~ ^[0-9a-fA-F.:]+$ ]]; then
+      echo -e "\033[0;31mErrore: indirizzo peer non valido: '$PEER_TARGET'\033[0m"
+      exit 1
+    fi
+
+    URL_HOST="$PEER_TARGET"
+    if [[ "$PEER_TARGET" == *:* ]]; then
+      URL_HOST="[${PEER_TARGET}]"
+    fi
+
+    echo -e "Scaricamento aggiornamento CLI da \033[1;36mhttp://${URL_HOST}:8080/api/vault/cli.sh\033[0m..."
     TMP_CLI=$(mktemp)
-    if curl -fsSL --retry 3 --retry-delay 1 "http://${PEER_TARGET}:8080/api/vault/cli.sh" -o "$TMP_CLI"; then
-      if head -n 1 "$TMP_CLI" | grep -q "bash"; then
-        chmod 755 "$TMP_CLI"
-        mv "$TMP_CLI" /usr/local/bin/allod-vault
-        chmod 755 /usr/local/bin/allod-vault
-        mkdir -p /etc
-        echo "PEER_HOST=\"${PEER_TARGET}\"" > "$CONF_FILE"
-        echo -e "\033[0;32m✓ CLI allod-vault aggiornata con successo!\033[0m"
-        /usr/local/bin/allod-vault status
-      else
+    if curl -fsSL --retry 3 --retry-delay 1 "http://${URL_HOST}:8080/api/vault/cli.sh" -o "$TMP_CLI"; then
+      if ! bash -n "$TMP_CLI" 2>/dev/null; then
         rm -f "$TMP_CLI"
-        echo -e "\033[0;31mErrore: il file scaricato non è uno script valido.\033[0m"
+        echo -e "\033[0;31mErrore: il file scaricato non supera la verifica sintattica bash -n.\033[0m"
         exit 1
       fi
+      NEW_SHA=$(sha256sum "$TMP_CLI" | cut -d' ' -f1)
+      OLD_SHA="non installato"
+      if [[ -f /usr/local/bin/allod-vault ]]; then
+        OLD_SHA=$(sha256sum /usr/local/bin/allod-vault | cut -d' ' -f1)
+      fi
+      echo "SHA-256 attuale:   ${OLD_SHA}"
+      echo "SHA-256 scaricato: ${NEW_SHA}"
+      if [[ "$AUTO_YES" != "--yes" ]]; then
+        read -r -p "Installare questa versione? [s/N] " CONFIRM
+        if [[ ! "$CONFIRM" =~ ^[sS]$ ]]; then
+          rm -f "$TMP_CLI"
+          echo "Aggiornamento annullato."
+          exit 0
+        fi
+      fi
+      chmod 755 "$TMP_CLI"
+      mv "$TMP_CLI" /usr/local/bin/allod-vault
+      chmod 755 /usr/local/bin/allod-vault
+      mkdir -p /etc
+      echo "PEER_HOST=\"${PEER_TARGET}\"" > "$CONF_FILE"
+      echo -e "\033[0;32m✓ CLI allod-vault aggiornata con successo!\033[0m"
+      /usr/local/bin/allod-vault status
     else
       rm -f "$TMP_CLI"
-      echo -e "\033[0;31mErrore durante il download da http://${PEER_TARGET}:8080/api/vault/cli.sh\033[0m"
+      echo -e "\033[0;31mErrore durante il download da http://${URL_HOST}:8080/api/vault/cli.sh\033[0m"
       exit 1
     fi
     ;;
