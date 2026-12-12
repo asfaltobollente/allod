@@ -942,7 +942,11 @@ func (s *Server) processRequest(req Request) Response {
 					// Configure default share (e.g. [shares])
 					shareTag := fmt.Sprintf("[%s]", name)
 					if name != "public" && !strings.Contains(sContent, shareTag) {
-						shareSnippet := fmt.Sprintf("\n[%s]\n   path = %s\n   browseable = yes\n   read only = no\n   guest ok = no\n   create mask = 0660\n   directory mask = 2770\n   force create mode = 0660\n   force directory mode = 2770\n   force group = allod-data\n   hide unreadable = yes\n", name, path)
+						validUsersLine := ""
+						if name == "shares" {
+							validUsersLine = "   valid users = @allod\n"
+						}
+						shareSnippet := fmt.Sprintf("\n[%s]\n   path = %s\n   browseable = yes\n   read only = no\n   guest ok = no\n%s   create mask = 0660\n   directory mask = 2770\n   force create mode = 0660\n   force directory mode = 2770\n   force group = allod-data\n   hide unreadable = yes\n", name, path, validUsersLine)
 						sContent += shareSnippet
 					}
 
@@ -2616,7 +2620,48 @@ func PatchSambaConfig(content string) string {
 				}
 			}
 
-			if hasValidUsers {
+			if secLower == "shares" {
+				// Strip trailing blank lines temporarily so appended directives stay inside [shares]
+				var trailing []string
+				for len(sLines) > 1 && strings.TrimSpace(sLines[len(sLines)-1]) == "" {
+					trailing = append(trailing, sLines[len(sLines)-1])
+					sLines = sLines[:len(sLines)-1]
+				}
+				hasBrowseable := false
+				replacedValidUsers := false
+				for i, sl := range sLines {
+					st := strings.TrimSpace(sl)
+					if strings.HasPrefix(st, "valid users") {
+						if !replacedValidUsers {
+							sLines[i] = "   valid users = @allod"
+							replacedValidUsers = true
+						}
+					}
+					if strings.HasPrefix(st, "browseable") {
+						sLines[i] = "   browseable = no"
+						hasBrowseable = true
+					}
+					if strings.HasPrefix(st, "guest ok") {
+						sLines[i] = "   guest ok = no"
+						hasGuestOk = true
+					}
+				}
+				if !replacedValidUsers {
+					sLines = append(sLines, "   valid users = @allod")
+				}
+				if !hasBrowseable {
+					sLines = append(sLines, "   browseable = no")
+				}
+				if !hasGuestOk {
+					sLines = append(sLines, "   guest ok = no")
+				}
+				if !hasHideUnreadable {
+					sLines = append(sLines, "   hide unreadable = yes")
+				}
+				for i := len(trailing) - 1; i >= 0; i-- {
+					sLines = append(sLines, trailing[i])
+				}
+			} else if hasValidUsers {
 				if !hasAccessBased {
 					sLines = append(sLines, "   access based share enum = yes")
 				}
@@ -2631,29 +2676,6 @@ func PatchSambaConfig(content string) string {
 						}
 					}
 				} else {
-					sLines = append(sLines, "   guest ok = no")
-				}
-			} else if secLower == "shares" {
-				if !hasHideUnreadable {
-					sLines = append(sLines, "   hide unreadable = yes")
-				}
-				// Hide root pool [shares] so it does not duplicate user shares in Windows Explorer and disallow guest access
-				hasBrowseable := false
-				for i, sl := range sLines {
-					st := strings.TrimSpace(sl)
-					if strings.HasPrefix(st, "browseable") {
-						sLines[i] = "   browseable = no"
-						hasBrowseable = true
-					}
-					if strings.HasPrefix(st, "guest ok") {
-						sLines[i] = "   guest ok = no"
-						hasGuestOk = true
-					}
-				}
-				if !hasBrowseable {
-					sLines = append(sLines, "   browseable = no")
-				}
-				if !hasGuestOk {
 					sLines = append(sLines, "   guest ok = no")
 				}
 			} else if secLower == "public" {

@@ -1383,3 +1383,21 @@ func TestHelperGroupMembersToDemote(t *testing.T) {
 		t.Fatalf("expected [alice bob], got %v", got)
 	}
 }
+
+func TestPatchSambaConfigRestrictsRootShare(t *testing.T) {
+	input := "[global]\n   workgroup = WORKGROUP\n\n[shares]\n   path = /mnt/allod-storage/shares\n   browseable = yes\n\n[alice]\n   path = /mnt/allod-storage/shares/alice\n   valid users = alice\n"
+	out1 := PatchSambaConfig(input)
+	out2 := PatchSambaConfig(out1)
+	if out1 != out2 {
+		t.Fatalf("PatchSambaConfig is not idempotent:\n--- out1 ---\n%s\n--- out2 ---\n%s", out1, out2)
+	}
+	if cnt := strings.Count(out1, "valid users = @allod"); cnt != 1 {
+		t.Errorf("expected 'valid users = @allod' exactly once, got %d in:\n%s", cnt, out1)
+	}
+	if !strings.Contains(out1, "valid users = alice") {
+		t.Errorf("expected 'valid users = alice' to be preserved in:\n%s", out1)
+	}
+	if !strings.Contains(out1, "browseable = no") {
+		t.Errorf("expected 'browseable = no' in:\n%s", out1)
+	}
+}
