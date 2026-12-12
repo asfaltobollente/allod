@@ -28,7 +28,7 @@ privileges:
 
 images:
   - ref: docker.io/vaultwarden/server
-    tag: "1.33.2-alpine"
+    tag: "1.37.5-alpine"
     channel: pinned
 
 transitions:
