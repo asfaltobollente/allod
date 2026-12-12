@@ -748,9 +748,10 @@ var doctorCmd = &cobra.Command{
 // installCmd per M3
 var installCmd = &cobra.Command{
 	Use:   "install [hostname]",
-	Short: "Genera il file cloud-init per l'installazione zero-touch su Ubuntu Server",
+	Short: "[SPERIMENTALE] Genera il file cloud-init per l'installazione zero-touch su Ubuntu Server",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		fmt.Fprintln(os.Stderr, "[AVVISO] Comando sperimentale: il repository APT indicato nel template cloud-init è un segnaposto e non esiste ancora.")
 		hostname := args[0]
 		out, err := cloudinit.Generate(cloudinit.Config{Hostname: hostname})
 		if err != nil {
