@@ -35,40 +35,6 @@ let currentViewMode = localStorage.getItem('allod_view_mode') || 'simple';
 let moduleUpdatesCache = {};
 window.moduleUpdatesCache = moduleUpdatesCache;
 
-// Core HTTP API Helpers (hoisted early for SPA robustness)
-async function apiGet(url) {
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      if (errJson && errJson.message) msg = errJson.message;
-    } catch (_) {}
-    throw new Error(msg);
-  }
-  return await res.json();
-}
-
-async function apiPost(url, data = {}) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
-  });
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      if (errJson && errJson.message) msg = errJson.message;
-    } catch (_) {}
-    throw new Error(msg);
-  }
-  return await res.json();
-}
-
-window.apiGet = apiGet;
-window.apiPost = apiPost;
-
 function renderModuleUpdateButton(mod, isLocked, isUnlocked) {
   if (mod.id === 'odysseus') {
     if (isLocked) {
@@ -88,7 +54,7 @@ function renderModuleUpdateButton(mod, isLocked, isUnlocked) {
       return `<button class="btn btn-sm btn-outline-secondary" disabled style="padding:2px 8px; font-size:11px; opacity:0.5; margin-right:4px; cursor:not-allowed;" title="Nessun aggiornamento disponibile (${escapeHtml(curTag || 'all\'ultima versione')})">✓ Ultima versione</button>`;
     }
     // When unlocked, user can click to inspect/force update
-    return `<button class="btn btn-sm btn-outline-secondary" onclick="openModuleUpdateModal('${escapeHtml(mod.id)}')" style="padding:2px 8px; font-size:11px; opacity:0.85; margin-right:4px;" title="Modulo all'ultima versione (${escapeHtml(curTag)}). Clicca per verificare o reinstallare">✓ Ultima versione</button>`;
+    return `<button class="btn btn-sm btn-outline-secondary" onclick="openModuleUpdateModal(${jsArg(mod.id)})" style="padding:2px 8px; font-size:11px; opacity:0.85; margin-right:4px;" title="Modulo all'ultima versione (${escapeHtml(curTag)}). Clicca per verificare o reinstallare">✓ Ultima versione</button>`;
   }
 
   // Case 2: Update IS available!
@@ -98,7 +64,7 @@ function renderModuleUpdateButton(mod, isLocked, isUnlocked) {
   }
 
   // Clickable and highlighted when unlocked
-  return `<button class="btn btn-sm btn-info" onclick="openModuleUpdateModal('${escapeHtml(mod.id)}')" style="padding:2px 8px; font-size:11px; margin-right:4px; font-weight:600; box-shadow:0 0 10px rgba(56,189,248,0.25);" title="Aggiorna modulo a ${escapeHtml(latestTag)}">⚡ Aggiorna (${escapeHtml(latestTag)})</button>`;
+  return `<button class="btn btn-sm btn-info" onclick="openModuleUpdateModal(${jsArg(mod.id)})" style="padding:2px 8px; font-size:11px; margin-right:4px; font-weight:600; box-shadow:0 0 10px rgba(56,189,248,0.25);" title="Aggiorna modulo a ${escapeHtml(latestTag)}">⚡ Aggiorna (${escapeHtml(latestTag)})</button>`;
 }
 
 function setViewMode(mode) {
@@ -2629,7 +2595,7 @@ function renderBackupDatasetTree() {
       html += `
         <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:rgba(255,255,255,0.03); border:1px solid var(--card-border); border-radius:6px; margin-bottom:6px;">
           <label style="display:flex; align-items:center; gap:10px; margin:0; cursor:pointer; flex:1;">
-            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange('${escapeHtml(u.path)}', this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
+            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange(${jsArg(u.path)}, this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
             <span style="font-size:16px;">📁</span>
             <div>
               <div style="font-weight:600; font-size:13px; color:var(--foreground);">${escapeHtml(u.name)}</div>
@@ -2662,12 +2628,12 @@ function renderBackupDatasetTree() {
           <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:rgba(255,255,255,0.03);">
             <div style="display:flex; align-items:center; gap:8px; flex:1;">
               ${hasChildren ? `
-                <button type="button" onclick="toggleBackupFolderExpand('${pub.id}')" style="background:none; border:none; color:var(--text-muted); font-size:11px; cursor:pointer; padding:2px 4px; border-radius:4px;" title="${isPubExpanded ? 'Chiudi' : 'Espandi'}">
+                <button type="button" onclick="toggleBackupFolderExpand(${jsArg(pub.id)})" style="background:none; border:none; color:var(--text-muted); font-size:11px; cursor:pointer; padding:2px 4px; border-radius:4px;" title="${isPubExpanded ? 'Chiudi' : 'Espandi'}">
                   ${isPubExpanded ? '▼' : '▶'}
                 </button>
               ` : '<span style="width:16px;"></span>'}
               <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; flex:1;">
-                <input type="checkbox" ${isPubChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange('${escapeHtml(pub.path)}', this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
+                <input type="checkbox" ${isPubChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange(${jsArg(pub.path)}, this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
                 <span style="font-size:16px;">${isPubExpanded ? '📂' : '📁'}</span>
                 <div>
                   <div style="font-weight:600; font-size:13px; color:var(--foreground);">${escapeHtml(pub.name)}</div>
@@ -2691,12 +2657,12 @@ function renderBackupDatasetTree() {
               <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:5px;">
                 <div style="display:flex; align-items:center; gap:6px; flex:1;">
                   ${hasL2 ? `
-                    <button type="button" onclick="toggleBackupFolderExpand('${l1.id}')" style="background:none; border:none; color:var(--text-muted); font-size:10px; cursor:pointer; padding:1px 4px;" title="${isL1Expanded ? 'Chiudi' : 'Espandi'}">
+                    <button type="button" onclick="toggleBackupFolderExpand(${jsArg(l1.id)})" style="background:none; border:none; color:var(--text-muted); font-size:10px; cursor:pointer; padding:1px 4px;" title="${isL1Expanded ? 'Chiudi' : 'Espandi'}">
                       ${isL1Expanded ? '▼' : '▶'}
                     </button>
                   ` : '<span style="width:14px;"></span>'}
                   <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; flex:1;">
-                    <input type="checkbox" ${isL1Checked ? 'checked' : ''} onchange="onDatasetCheckboxChange('${escapeHtml(l1.path)}', this.checked)" style="width:15px; height:15px; accent-color:var(--primary); cursor:pointer;">
+                    <input type="checkbox" ${isL1Checked ? 'checked' : ''} onchange="onDatasetCheckboxChange(${jsArg(l1.path)}, this.checked)" style="width:15px; height:15px; accent-color:var(--primary); cursor:pointer;">
                     <span style="font-size:14px;">${hasL2 && isL1Expanded ? '📂' : '📁'}</span>
                     <span style="font-size:12.5px; font-weight:500; color:var(--foreground);">${escapeHtml(l1.name)}</span>
                   </label>
@@ -2712,7 +2678,7 @@ function renderBackupDatasetTree() {
               html += `
                 <div style="display:flex; align-items:center; justify-content:space-between; padding:5px 8px; background:rgba(255,255,255,0.02); border:1px dashed rgba(255,255,255,0.06); border-radius:4px; margin-top:3px;">
                   <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer; flex:1;">
-                    <input type="checkbox" ${isL2Checked ? 'checked' : ''} onchange="onDatasetCheckboxChange('${escapeHtml(l2.path)}', this.checked)" style="width:14px; height:14px; accent-color:var(--primary); cursor:pointer;">
+                    <input type="checkbox" ${isL2Checked ? 'checked' : ''} onchange="onDatasetCheckboxChange(${jsArg(l2.path)}, this.checked)" style="width:14px; height:14px; accent-color:var(--primary); cursor:pointer;">
                     <span style="font-size:13px;">📄</span>
                     <span style="font-size:12px; color:var(--text-main);">${escapeHtml(l2.name)}</span>
                   </label>
@@ -2753,7 +2719,7 @@ function renderBackupDatasetTree() {
       html += `
         <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:rgba(255,255,255,0.03); border:1px solid var(--card-border); border-radius:6px; margin-bottom:6px;">
           <label style="display:flex; align-items:center; gap:10px; margin:0; cursor:pointer; flex:1;">
-            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange('${escapeHtml(m.path)}', this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
+            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="onDatasetCheckboxChange(${jsArg(m.path)}, this.checked)" style="width:16px; height:16px; accent-color:var(--primary); cursor:pointer;">
             <span style="font-size:16px;">${icon}</span>
             <div>
               <div style="font-weight:600; font-size:13px; color:var(--foreground);">${escapeHtml(m.name)}</div>
@@ -3072,7 +3038,7 @@ async function runSimulateRemoval() {
       <div style="font-size:11px; color:var(--text-muted);">Capacità Residua: ${usedRem} GB usati su ${quotaRem} GB totali.</div>
     `;
   } catch (err) {
-    box.innerHTML = `<p style="color:var(--danger)">Errore simulazione: ${err.message}</p>`;
+    box.innerHTML = `<p style="color:var(--danger)">Errore simulazione: ${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -3112,7 +3078,7 @@ async function runUpdateSimulation(fail) {
       ${stepsHtml}
     `;
   } catch (err) {
-    box.innerHTML = `<p style="color:var(--danger)">Errore: ${err.message}</p>`;
+    box.innerHTML = `<p style="color:var(--danger)">Errore: ${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -3186,7 +3152,7 @@ async function showStorageDiagnostics() {
     const res = await fetch('/api/storage/diagnostics');
     const json = await res.json();
     if (json.status !== 'ok') {
-      body.innerHTML = `<div class="alert-banner alert-danger">Errore lettura diagnostica: ${json.message}</div>`;
+      body.innerHTML = `<div class="alert-banner alert-danger">Errore lettura diagnostica: ${escapeHtml(json.message)}</div>`;
       return;
     }
     const d = json.data;
@@ -3288,7 +3254,7 @@ async function showStorageDiagnostics() {
       <div id="diag-storage-stats" class="diag-code-box" style="color:#10b981;">${escapeHtml(d.stats)}</div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="alert-banner alert-danger">Errore di rete: ${err.message}</div>`;
+    body.innerHTML = `<div class="alert-banner alert-danger">Errore di rete: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -3306,7 +3272,7 @@ async function showModuleDiagnostics(modId) {
     const res = await fetch(`/api/modules/diagnostics?module=${encodeURIComponent(modId)}`);
     const json = await res.json();
     if (json.status !== 'ok') {
-      body.innerHTML = `<div class="alert-banner alert-danger">Errore diagnostica: ${json.message}</div>`;
+      body.innerHTML = `<div class="alert-banner alert-danger">Errore diagnostica: ${escapeHtml(json.message)}</div>`;
       return;
     }
     const d = json.data;
@@ -3343,7 +3309,7 @@ async function showModuleDiagnostics(modId) {
       <div id="diag-box-logs" class="diag-code-box" style="color:#e2e8f0;">${escapeHtml(d.logs || 'Nessun log recente')}</div>
     `;
   } catch (err) {
-    body.innerHTML = `<div class="alert-banner alert-danger">Errore di rete: ${err.message}</div>`;
+    body.innerHTML = `<div class="alert-banner alert-danger">Errore di rete: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -3433,11 +3399,6 @@ function showCopyFeedback(btn) {
     btn.style.borderColor = '';
     btn.style.color = '';
   }, 2000);
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function openDangerStorageModal() {
@@ -4378,6 +4339,11 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function jsArg(value) {
+  // Stringa JavaScript sicura dentro un attributo HTML: on*="fn(${jsArg(x)})"
+  return escapeHtml(JSON.stringify(value == null ? '' : String(value)));
+}
+
 let activeFamilyTab = 'list';
 let currentQRLink = '';
 
@@ -4566,20 +4532,20 @@ async function loadFamilyMembers() {
 
           <!-- Actions -->
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-            <button type="button" class="btn btn-sm" onclick="openSetMemberPasswordModal('${escapeHtml(m.username)}', '${escapeHtml(m.display_name)}')" 
+            <button type="button" class="btn btn-sm" onclick="openSetMemberPasswordModal(${jsArg(m.username)}, ${jsArg(m.display_name)})" 
                     style="font-size:11px; padding:4px 9px; border-radius:5px; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.3); color:var(--primary);" title="Imposta o reimposta direttamente la password di questo membro">
               🔑 Password
             </button>
-            <button type="button" class="btn btn-sm btn-secondary" onclick="generateMemberResetLink('${escapeHtml(m.username)}')" 
+            <button type="button" class="btn btn-sm btn-secondary" onclick="generateMemberResetLink(${jsArg(m.username)})" 
                     style="font-size:11px; padding:4px 9px; border-radius:5px; background:rgba(255,255,255,0.05);" title="Mostra QR Code e Link di Invito/Onboarding">
               📲 Link / QR
             </button>
-            <button type="button" class="btn btn-sm" onclick="toggleFamilyUserPhotos('${escapeHtml(m.username)}', ${!isPhotosLinked})" 
+            <button type="button" class="btn btn-sm" onclick="toggleFamilyUserPhotos(${jsArg(m.username)}, ${!isPhotosLinked})" 
                     style="font-size:11px; padding:4px 9px; border-radius:5px; background:transparent; border:1px solid ${isPhotosLinked ? 'rgba(239,68,68,0.3)' : 'var(--primary)'}; color:${isPhotosLinked ? '#ef4444' : 'var(--primary)'};"
                     title="${isPhotosLinked ? 'Scollega la cartella foto da Samba' : 'Collega la libreria foto su Samba'}">
               ${isPhotosLinked ? 'Scollega Foto' : 'Collega Foto'}
             </button>
-            <button type="button" class="btn btn-sm" onclick="deleteFamilyMember('${escapeHtml(m.username)}')" 
+            <button type="button" class="btn btn-sm" onclick="deleteFamilyMember(${jsArg(m.username)})" 
                     style="font-size:11px; padding:4px 7px; border-radius:5px; background:transparent; border:1px solid rgba(239,68,68,0.2); color:#ef4444;"
                     title="Rimuovi membro dalla famiglia">
               🗑️
@@ -5412,7 +5378,7 @@ async function testWatchTelegram() {
         feedback.style.background = 'rgba(16,185,129,0.15)';
         feedback.style.color = '#34d399';
         feedback.style.border = '1px solid rgba(16,185,129,0.3)';
-        feedback.innerHTML = `✅ <strong>${json.message}</strong>`;
+        feedback.innerHTML = `✅ <strong>${escapeHtml(json.message)}</strong>`;
       }
       await saveWatchConfig(false);
     } else {
@@ -5420,7 +5386,7 @@ async function testWatchTelegram() {
         feedback.style.background = 'rgba(239,68,68,0.15)';
         feedback.style.color = '#f87171';
         feedback.style.border = '1px solid rgba(239,68,68,0.3)';
-        feedback.innerHTML = `❌ <strong>${json.message}</strong>`;
+        feedback.innerHTML = `❌ <strong>${escapeHtml(json.message)}</strong>`;
       }
     }
   } catch (err) {
@@ -5464,7 +5430,7 @@ async function testWatchDigest() {
         feedback.style.background = 'rgba(16,185,129,0.15)';
         feedback.style.color = '#34d399';
         feedback.style.border = '1px solid rgba(16,185,129,0.3)';
-        feedback.innerHTML = `✅ <strong>${json.message}</strong><br><small style="color:var(--text-main); font-family:sans-serif; margin-top:5px; display:inline-block;">${json.data?.weather || ''}</small>`;
+        feedback.innerHTML = `✅ <strong>${escapeHtml(json.message)}</strong><br><small style="color:var(--text-main); font-family:sans-serif; margin-top:5px; display:inline-block;">${json.data?.weather || ''}</small>`;
       }
       await saveWatchConfig(false);
     } else {
@@ -5472,7 +5438,7 @@ async function testWatchDigest() {
         feedback.style.background = 'rgba(239,68,68,0.15)';
         feedback.style.color = '#f87171';
         feedback.style.border = '1px solid rgba(239,68,68,0.3)';
-        feedback.innerHTML = `❌ <strong>${json.message}</strong>`;
+        feedback.innerHTML = `❌ <strong>${escapeHtml(json.message)}</strong>`;
       }
     }
   } catch (err) {
@@ -5532,7 +5498,7 @@ async function testWatchPush() {
         feedback.style.background = 'rgba(16,185,129,0.15)';
         feedback.style.color = '#34d399';
         feedback.style.border = '1px solid rgba(16,185,129,0.3)';
-        feedback.innerHTML = `✅ <strong>${json.message}</strong>`;
+        feedback.innerHTML = `✅ <strong>${escapeHtml(json.message)}</strong>`;
       }
       await saveWatchConfig(false);
     } else {
@@ -5540,7 +5506,7 @@ async function testWatchPush() {
         feedback.style.background = 'rgba(239,68,68,0.15)';
         feedback.style.color = '#f87171';
         feedback.style.border = '1px solid rgba(239,68,68,0.3)';
-        feedback.innerHTML = `❌ <strong>${json.message}</strong>`;
+        feedback.innerHTML = `❌ <strong>${escapeHtml(json.message)}</strong>`;
       }
     }
   } catch (err) {
@@ -5949,7 +5915,7 @@ function renderWoLDevices() {
             </td>
             <td class="wol-cell-actions" data-label="${t('wol_th_actions', 'Azioni')}" style="padding:10px 12px; text-align:right;">
               <div class="wol-actions-group" style="display:flex; justify-content:flex-end; gap:6px;">
-                <button class="btn btn-sm btn-warning" id="btn-wol-wake-${d.id}" onclick="wakeDevice(${d.id}, '${escapeHtml(d.mac_address)}', '${escapeHtml(d.name)}')" style="font-weight:700; padding:4px 10px; font-size:11.5px;">
+                <button class="btn btn-sm btn-warning" id="btn-wol-wake-${d.id}" onclick="wakeDevice(${d.id}, ${jsArg(d.mac_address)}, ${jsArg(d.name)})" style="font-weight:700; padding:4px 10px; font-size:11.5px;">
                   ⚡ ${t('wol_btn_wake_now', 'Accendi')}
                 </button>
                 <button class="btn btn-sm btn-outline-info" onclick="editWoLDevice(${d.id})" title="${t('btn_edit', 'Modifica')}" style="padding:4px 8px; font-size:11px;">
@@ -5991,7 +5957,7 @@ function renderWoLDevices() {
                 <div style="font-size:11px; font-family:'JetBrains Mono',monospace; color:var(--text-muted);">${escapeHtml(d.mac_address)} ${lastWakeStr}</div>
               </div>
             </div>
-            <button class="btn btn-sm btn-warning" id="btn-quick-wake-${d.id}" onclick="wakeDevice(${d.id}, '${escapeHtml(d.mac_address)}', '${escapeHtml(d.name)}')" style="font-weight:700; padding:6px 12px; font-size:12px; white-space:nowrap; box-shadow:0 2px 8px rgba(245,158,11,0.25);">
+            <button class="btn btn-sm btn-warning" id="btn-quick-wake-${d.id}" onclick="wakeDevice(${d.id}, ${jsArg(d.mac_address)}, ${jsArg(d.name)})" style="font-weight:700; padding:6px 12px; font-size:12px; white-space:nowrap; box-shadow:0 2px 8px rgba(245,158,11,0.25);">
               ⚡ ${t('wol_btn_wake_now', 'Accendi')}
             </button>
           </div>`;
