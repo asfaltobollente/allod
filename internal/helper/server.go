@@ -1892,15 +1892,6 @@ func (s *Server) processRequest(req Request) Response {
 			}
 		}
 
-		// Ensure kernel tun and wireguard drivers are loaded
-		_ = exec.Command("modprobe", "tun").Run()
-		_ = exec.Command("modprobe", "wireguard").Run()
-
-		// Ensure host sysctls for WireGuard mesh forwarding
-		_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.src_valid_mark=1").Run()
-		_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1").Run()
-		_ = exec.Command("sysctl", "-w", "net.ipv6.conf.all.forwarding=1").Run()
-
 		baseDir := "/mnt/allod-storage"
 		if envBase := os.Getenv("ALLOD_STORAGE_DIR"); envBase != "" {
 			baseDir = envBase
@@ -1909,19 +1900,30 @@ func (s *Server) processRequest(req Request) Response {
 		secDir := filepath.Join(baseDir, "network", "secrets")
 		envFile := filepath.Join(secDir, "netbird.env")
 
-		_ = os.MkdirAll(dataDir, 0755)
-		_ = os.MkdirAll(secDir, 0700)
+		if !req.Plan {
+			// Ensure kernel tun and wireguard drivers are loaded
+			_ = exec.Command("modprobe", "tun").Run()
+			_ = exec.Command("modprobe", "wireguard").Run()
 
-		if key, ok := req.Args["setup_key"].(string); ok && key != "" {
-			mgmt, _ := req.Args["management_url"].(string)
-			if mgmt == "" {
-				mgmt = "https://api.netbird.io:443"
+			// Ensure host sysctls for WireGuard mesh forwarding
+			_ = exec.Command("sysctl", "-w", "net.ipv4.conf.all.src_valid_mark=1").Run()
+			_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1").Run()
+			_ = exec.Command("sysctl", "-w", "net.ipv6.conf.all.forwarding=1").Run()
+
+			_ = os.MkdirAll(dataDir, 0755)
+			_ = os.MkdirAll(secDir, 0750)
+
+			if key, ok := req.Args["setup_key"].(string); ok && key != "" {
+				mgmt, _ := req.Args["management_url"].(string)
+				if mgmt == "" {
+					mgmt = "https://api.netbird.io:443"
+				}
+				envContent := fmt.Sprintf("# NetBird Sovereign Mesh Configuration\nNB_SETUP_KEY=%s\nNB_MANAGEMENT_URL=%s\nNB_DISABLE_DNS=true\n", key, mgmt)
+				_ = os.WriteFile(envFile, []byte(envContent), 0600)
+			} else if _, err := os.Stat(envFile); err != nil {
+				defaultEnv := "# NetBird Sovereign Mesh Configuration\nNB_SETUP_KEY=\nNB_MANAGEMENT_URL=\nNB_DISABLE_DNS=true\n"
+				_ = os.WriteFile(envFile, []byte(defaultEnv), 0600)
 			}
-			envContent := fmt.Sprintf("# NetBird Sovereign Mesh Configuration\nNB_SETUP_KEY=%s\nNB_MANAGEMENT_URL=%s\nNB_DISABLE_DNS=true\n", key, mgmt)
-			_ = os.WriteFile(envFile, []byte(envContent), 0600)
-		} else if _, err := os.Stat(envFile); err != nil {
-			defaultEnv := "# NetBird Sovereign Mesh Configuration\nNB_SETUP_KEY=\nNB_MANAGEMENT_URL=\nNB_DISABLE_DNS=true\n"
-			_ = os.WriteFile(envFile, []byte(defaultEnv), 0600)
 		}
 
 		if nbBin, err := exec.LookPath("netbird"); err == nil {
@@ -1957,43 +1959,6 @@ func (s *Server) processRequest(req Request) Response {
 			return Response{Ok: true, Applied: false, Plan: plan}
 		}
 
-		// Clean up any legacy rootless user containers
-		if userDirs, err := filepath.Glob("/run/user/[0-9]*"); err == nil {
-			for _, dir := range userDirs {
-				uid := filepath.Base(dir)
-				_ = exec.Command("runuser", "-u", "#"+uid, "--", "podman", "rm", "-f", "network").Run()
-				_ = exec.Command("runuser", "-u", "#"+uid, "--", "podman", "rm", "-f", "systemd-network").Run()
-			}
-		}
-
-		// Clean up any lingering or orphan wt0 interface before creating container
-		_ = exec.Command("ip", "link", "delete", "wt0").Run()
-
-		// Stop and remove any prior root container to restart cleanly
-		_ = exec.Command("podman", "rm", "-f", "allod-netbird").Run()
-
-		// Clean up stale socket and lock files from prior runs in dataDir so new container doesn't fail on bind
-		_ = os.Remove(filepath.Join(dataDir, "netbird.sock"))
-		_ = os.Remove(filepath.Join(dataDir, "default.sock"))
-		_ = os.Remove(filepath.Join(dataDir, "netbird.sock.lock"))
-
-		// Ensure config.json explicitly sets WgPort to 51820 for deterministic IPv6 pinholes
-		nbCfgPath := filepath.Join(dataDir, "config.json")
-		if cfgBytes, err := os.ReadFile(nbCfgPath); err == nil {
-			var rawCfg map[string]interface{}
-			if err := json.Unmarshal(cfgBytes, &rawCfg); err == nil {
-				if wp, ok := rawCfg["WgPort"].(float64); !ok || wp != 51820 {
-					rawCfg["WgPort"] = 51820
-					if updated, err := json.MarshalIndent(rawCfg, "", "  "); err == nil {
-						_ = os.WriteFile(nbCfgPath, updated, 0600)
-					}
-				}
-			}
-		}
-
-		// Enable podman-restart service so containers with --restart=always restart on boot
-		_ = exec.Command("systemctl", "enable", "--now", "podman-restart.service").Run()
-
 		fullCmd := []string{
 			"podman", "run", "-d",
 			"--name", "allod-netbird",
@@ -2010,6 +1975,43 @@ func (s *Server) processRequest(req Request) Response {
 		}
 		plan := []string{strings.Join(fullCmd, " ")}
 		if !req.Plan {
+			// Clean up any legacy rootless user containers
+			if userDirs, err := filepath.Glob("/run/user/[0-9]*"); err == nil {
+				for _, dir := range userDirs {
+					uid := filepath.Base(dir)
+					_ = exec.Command("runuser", "-u", "#"+uid, "--", "podman", "rm", "-f", "network").Run()
+					_ = exec.Command("runuser", "-u", "#"+uid, "--", "podman", "rm", "-f", "systemd-network").Run()
+				}
+			}
+
+			// Clean up any lingering or orphan wt0 interface before creating container
+			_ = exec.Command("ip", "link", "delete", "wt0").Run()
+
+			// Stop and remove any prior root container to restart cleanly
+			_ = exec.Command("podman", "rm", "-f", "allod-netbird").Run()
+
+			// Clean up stale socket and lock files from prior runs in dataDir so new container doesn't fail on bind
+			_ = os.Remove(filepath.Join(dataDir, "netbird.sock"))
+			_ = os.Remove(filepath.Join(dataDir, "default.sock"))
+			_ = os.Remove(filepath.Join(dataDir, "netbird.sock.lock"))
+
+			// Ensure config.json explicitly sets WgPort to 51820 for deterministic IPv6 pinholes
+			nbCfgPath := filepath.Join(dataDir, "config.json")
+			if cfgBytes, err := os.ReadFile(nbCfgPath); err == nil {
+				var rawCfg map[string]interface{}
+				if err := json.Unmarshal(cfgBytes, &rawCfg); err == nil {
+					if wp, ok := rawCfg["WgPort"].(float64); !ok || wp != 51820 {
+						rawCfg["WgPort"] = 51820
+						if updated, err := json.MarshalIndent(rawCfg, "", "  "); err == nil {
+							_ = os.WriteFile(nbCfgPath, updated, 0600)
+						}
+					}
+				}
+			}
+
+			// Enable podman-restart service so containers with --restart=always restart on boot
+			_ = exec.Command("systemctl", "enable", "--now", "podman-restart.service").Run()
+
 			_ = exec.Command("ufw", "allow", "51820/udp").Run()
 			out, err := exec.Command(fullCmd[0], fullCmd[1:]...).CombinedOutput()
 			if err != nil {
