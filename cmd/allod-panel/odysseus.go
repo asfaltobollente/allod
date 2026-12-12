@@ -109,10 +109,76 @@ type OdysseusUpdateReport struct {
 	Success bool     `json:"success"`
 }
 
+// isSameOrSubpath reports whether target equals base or resides inside it.
+func isSameOrSubpath(target, base string) bool {
+	if target == "" || base == "" {
+		return false
+	}
+	tClean := filepath.Clean(target)
+	bClean := filepath.Clean(base)
+	if absT, err := filepath.Abs(tClean); err == nil {
+		tClean = absT
+	}
+	if absB, err := filepath.Abs(bClean); err == nil {
+		bClean = absB
+	}
+	rel, err := filepath.Rel(bClean, tClean)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// isTrustedOdysseusPath validates that a custom Odysseus source directory is canonical,
+// resolves outside shares storage, belongs to the panel user, and is not group/world-writable.
+func isTrustedOdysseusPath(p string) (bool, string) {
+	if p == "" {
+		return false, "percorso vuoto"
+	}
+	if !isSafeOdysseusPathChars(p) {
+		return false, "caratteri non consentiti nel percorso"
+	}
+	if !filepath.IsAbs(p) {
+		return false, "il percorso deve essere assoluto"
+	}
+	if filepath.Clean(p) != p {
+		return false, "il percorso deve essere canonico"
+	}
+
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false, "percorso non esistente o non risolvibile"
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return false, "il percorso deve puntare a una directory esistente"
+	}
+
+	sharesDirs := []string{
+		filepath.Join(getStorageRoot(), "shares"),
+		"/mnt/allod-storage/shares",
+	}
+	for _, sd := range sharesDirs {
+		if isSameOrSubpath(p, sd) || isSameOrSubpath(resolved, sd) {
+			return false, "non è consentito aggiornare da directory sotto shares"
+		}
+		if resolvedSD, err := filepath.EvalSymlinks(sd); err == nil {
+			if isSameOrSubpath(resolved, resolvedSD) {
+				return false, "non è consentito aggiornare da directory sotto shares"
+			}
+		}
+	}
+
+	if ok, reason := isTrustedOdysseusDirOwner(info); !ok {
+		return false, reason
+	}
+	return true, ""
+}
+
 // detectOdysseus finds the directory and deployment mode of Odysseus.
 func detectOdysseus(customPath string) OdysseusDetectResult {
 	if customPath != "" {
-		if fi, err := os.Stat(customPath); err == nil && fi.IsDir() {
+		if ok, _ := isTrustedOdysseusPath(customPath); ok {
 			mode := detectOdysseusMode(customPath)
 			return OdysseusDetectResult{
 				Path:        customPath,
@@ -359,9 +425,21 @@ func handleOdysseusUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	det := detectOdysseus(strings.TrimSpace(req.Path))
+	customPath := strings.TrimSpace(req.Path)
+	if customPath != "" {
+		if ok, reason := isTrustedOdysseusPath(customPath); !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(PanelResponse{
+				Status:  "error",
+				Message: fmt.Sprintf("Percorso Odysseus non consentito: %s", reason),
+			})
+			return
+		}
+	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	det := detectOdysseus(customPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	report := executeOdysseusUpdate(ctx, det)

@@ -1,8 +1,13 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +57,83 @@ func TestDetectOdysseusMode(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dockerDir, "docker-compose.yml"), []byte("version: '3'"), 0644)
 	if m := detectOdysseusMode(dockerDir); m != "docker" {
 		t.Errorf("expected 'docker', got %s", m)
+	}
+}
+
+func TestIsTrustedOdysseusPath(t *testing.T) {
+	validDir := filepath.Join(t.TempDir(), "odysseus-src")
+	if err := os.MkdirAll(validDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, reason := isTrustedOdysseusPath(""); ok {
+		t.Fatalf("empty path should be rejected, got ok (%s)", reason)
+	}
+	if ok, _ := isTrustedOdysseusPath("relative/odysseus"); ok {
+		t.Fatalf("relative path should be rejected")
+	}
+	if ok, _ := isTrustedOdysseusPath(validDir + "/../odysseus-src"); ok {
+		t.Fatalf("unclean path with '..' should be rejected")
+	}
+	if ok, _ := isTrustedOdysseusPath(filepath.Join(validDir, "missing")); ok {
+		t.Fatalf("missing directory should be rejected")
+	}
+	filePath := filepath.Join(validDir, "notadir.txt")
+	if err := os.WriteFile(filePath, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := isTrustedOdysseusPath(filePath); ok {
+		t.Fatalf("regular file path should be rejected")
+	}
+
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(validDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if ok, reason := isTrustedOdysseusPath(validDir); !ok {
+			t.Fatalf("owned 0755 dir %q should be trusted, got: %s", validDir, reason)
+		}
+
+		// World/group writable directory must be rejected.
+		if err := os.Chmod(validDir, 0775); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := isTrustedOdysseusPath(validDir); ok {
+			t.Fatalf("0775 directory should be rejected")
+		}
+		_ = os.Chmod(validDir, 0755)
+
+		if ok, _ := isTrustedOdysseusPath(validDir + ";id"); ok {
+			t.Fatalf("path with shell metacharacters should be rejected")
+		}
+		if ok, _ := isTrustedOdysseusPath("/mnt/allod-storage/shares/evil"); ok {
+			t.Fatalf("path under /mnt/allod-storage/shares should be rejected")
+		}
+	} else {
+		if ok, reason := isTrustedOdysseusPath(validDir); !ok {
+			t.Fatalf("owned dir %q should be trusted on Windows, got: %s", validDir, reason)
+		}
+		if ok, _ := isTrustedOdysseusPath(filepath.Join(validDir, "a;b")); ok {
+			t.Fatalf("path with semicolon should be rejected")
+		}
+	}
+
+	det := detectOdysseus("relative/../untrusted")
+	if det.Path == "relative/../untrusted" {
+		t.Fatalf("detectOdysseus must ignore untrusted customPath")
+	}
+}
+
+func TestHandleOdysseusUpdateRejectsUntrustedPath(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/modules/odysseus/update", strings.NewReader(`{"path":"relative/evil"}`))
+	w := httptest.NewRecorder()
+	handleOdysseusUpdate(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400 for untrusted path, got %d (body: %s)", w.Code, w.Body.String())
+	}
+	var resp PanelResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Status != "error" {
+		t.Fatalf("expected error JSON response, got: %s", w.Body.String())
 	}
 }
