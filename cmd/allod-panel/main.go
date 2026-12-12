@@ -77,6 +77,43 @@ func requireValidModuleTag(w http.ResponseWriter, tag string) bool {
 }
 var globalBackupEngine = backup.NewEngine(dbPath, "config.yaml", "ring.yaml")
 
+func resolveWatchBinaryPath(arch string) string {
+	if arch != "arm64" {
+		arch = "amd64"
+	}
+	filename := fmt.Sprintf("allod-watch-linux-%s", arch)
+	candidates := []string{
+		filepath.Join("bin", filename),
+		filepath.Join(".", "bin", filename),
+		filepath.Join("/opt/allod/bin", filename),
+	}
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "bin", filename),
+			filepath.Join(exeDir, filename),
+		)
+	}
+	for _, c := range candidates {
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+func resolveWatchBinarySHA256(arch string) string {
+	p := resolveWatchBinaryPath(arch)
+	if p == "" {
+		return ""
+	}
+	sum, err := computeFileSHA256(p)
+	if err != nil {
+		return ""
+	}
+	return sum
+}
+
 func getGitVersionBuildArgs() []string {
 	cmd := exec.Command("git", "describe", "--tags", "--always", "--dirty")
 	out, err := cmd.Output()
@@ -1650,6 +1687,8 @@ func main() {
 
 		tgEnabled := cfg.TelegramBotToken != "" && cfg.TelegramChatID != ""
 		telegramTestBlock := buildWatchTelegramTestBlock(tgEnabled)
+		shaAmd64 := resolveWatchBinarySHA256("amd64")
+		shaArm64 := resolveWatchBinarySHA256("arm64")
 
 		mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
 		if mode == "" {
@@ -1700,17 +1739,39 @@ case "$ARCH" in
 esac
 echo "✓ Architettura CPU rilevata: $ARCH ($GOARCH)"
 
-# 2. Download Binario
-echo "⬇️  Scaricamento binario allod-watch..."
-if ! curl -fsSL "https://raw.githubusercontent.com/asfaltobollente/allod/main/bin/allod-watch-linux-${GOARCH}" -o /usr/local/bin/allod-watch; then
-  echo "⚠️ Download da GitHub non riuscito, provo dal nodo Allod..."
-  curl -fsSL "http://%s/api/watch/binary?arch=${GOARCH}" -o /usr/local/bin/allod-watch
+# 2. Download Binario e Verifica Checksum SHA-256
+EXPECTED_SHA256=""
+case "$GOARCH" in
+  amd64) EXPECTED_SHA256="%s" ;;
+  arm64) EXPECTED_SHA256="%s" ;;
+esac
+if [ -z "$EXPECTED_SHA256" ]; then
+  echo "❌ Errore: checksum SHA-256 atteso non disponibile per allod-watch ($GOARCH)."
+  exit 1
 fi
-chmod 755 /usr/local/bin/allod-watch
-echo "✓ Binario installato con successo in /usr/local/bin/allod-watch"
+TMP_BIN=$(mktemp /tmp/allod-watch.XXXXXX)
+trap 'rm -f "$TMP_BIN"' EXIT
+echo "⬇️  Scaricamento binario allod-watch..."
+if ! curl -fsSL "https://raw.githubusercontent.com/asfaltobollente/allod/main/bin/allod-watch-linux-${GOARCH}" -o "$TMP_BIN"; then
+  echo "⚠️ Download da GitHub non riuscito, provo dal nodo Allod..."
+  curl -fsSL "http://%s/api/watch/binary?arch=${GOARCH}" -o "$TMP_BIN"
+fi
+echo "${EXPECTED_SHA256}  ${TMP_BIN}" | sha256sum -c -
+install -o root -g root -m 0755 "$TMP_BIN" /usr/local/bin/allod-watch
+rm -f "$TMP_BIN"
+echo "✓ Binario verificato (SHA-256) e installato con successo in /usr/local/bin/allod-watch"
 
-# 3. Creazione Configurazione
+# 3. Utente di sistema dedicato e Configurazione
+if ! getent group allod-watch >/dev/null 2>&1; then
+  groupadd --system allod-watch 2>/dev/null || groupadd -r allod-watch
+fi
+if ! id -u allod-watch >/dev/null 2>&1; then
+  NOLOGIN_SHELL="$(command -v nologin || echo /usr/sbin/nologin)"
+  useradd --system --gid allod-watch --no-create-home --shell "$NOLOGIN_SHELL" allod-watch
+fi
 mkdir -p /etc/allod
+chown root:allod-watch /etc/allod
+chmod 0750 /etc/allod
 cat << 'ALLOD_EOF' > /etc/allod/watch.yaml
 mode: receiver
 
@@ -1735,6 +1796,7 @@ digest:
   time: "%s"
 ALLOD_EOF
 
+chown allod-watch:allod-watch /etc/allod/watch.yaml
 chmod 600 /etc/allod/watch.yaml
 echo "✓ Configurazione salvata in /etc/allod/watch.yaml"
 
@@ -1755,13 +1817,17 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=allod-watch
+Group=allod-watch
 ExecStart=/usr/local/bin/allod-watch run -c /etc/allod/watch.yaml
 Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 LimitNOFILE=65535
-ProtectSystem=full
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
 ProtectHome=true
 
 [Install]
@@ -1783,6 +1849,8 @@ echo ""
 # 7. Notifica Telegram
 %s`,
 				allodHost,
+				shaAmd64,
+				shaArm64,
 				allodHost,
 				vpsPort,
 				cfg.SecretToken,
@@ -1836,17 +1904,39 @@ case "$ARCH" in
 esac
 echo "✓ Architettura CPU rilevata: $ARCH ($GOARCH)"
 
-# 2. Download Binario dal nodo Allod
-echo "⬇️  Scaricamento binario allod-watch da http://%s..."
-if ! curl -fsSL "http://%s/api/watch/binary?arch=${GOARCH}" -o /usr/local/bin/allod-watch; then
-  echo "⚠️ Download dal nodo Allod non riuscito, provo da GitHub..."
-  curl -fsSL "https://raw.githubusercontent.com/asfaltobollente/allod/main/bin/allod-watch-linux-${GOARCH}" -o /usr/local/bin/allod-watch
+# 2. Download Binario dal nodo Allod e Verifica Checksum SHA-256
+EXPECTED_SHA256=""
+case "$GOARCH" in
+  amd64) EXPECTED_SHA256="%s" ;;
+  arm64) EXPECTED_SHA256="%s" ;;
+esac
+if [ -z "$EXPECTED_SHA256" ]; then
+  echo "❌ Errore: checksum SHA-256 atteso non disponibile per allod-watch ($GOARCH)."
+  exit 1
 fi
-chmod 755 /usr/local/bin/allod-watch
-echo "✓ Binario installato con successo in /usr/local/bin/allod-watch"
+TMP_BIN=$(mktemp /tmp/allod-watch.XXXXXX)
+trap 'rm -f "$TMP_BIN"' EXIT
+echo "⬇️  Scaricamento binario allod-watch da http://%s..."
+if ! curl -fsSL "http://%s/api/watch/binary?arch=${GOARCH}" -o "$TMP_BIN"; then
+  echo "⚠️ Download dal nodo Allod non riuscito, provo da GitHub..."
+  curl -fsSL "https://raw.githubusercontent.com/asfaltobollente/allod/main/bin/allod-watch-linux-${GOARCH}" -o "$TMP_BIN"
+fi
+echo "${EXPECTED_SHA256}  ${TMP_BIN}" | sha256sum -c -
+install -o root -g root -m 0755 "$TMP_BIN" /usr/local/bin/allod-watch
+rm -f "$TMP_BIN"
+echo "✓ Binario verificato (SHA-256) e installato con successo in /usr/local/bin/allod-watch"
 
-# 3. Creazione Configurazione
+# 3. Utente di sistema dedicato e Configurazione
+if ! getent group allod-watch >/dev/null 2>&1; then
+  groupadd --system allod-watch 2>/dev/null || groupadd -r allod-watch
+fi
+if ! id -u allod-watch >/dev/null 2>&1; then
+  NOLOGIN_SHELL="$(command -v nologin || echo /usr/sbin/nologin)"
+  useradd --system --gid allod-watch --no-create-home --shell "$NOLOGIN_SHELL" allod-watch
+fi
 mkdir -p /etc/allod
+chown root:allod-watch /etc/allod
+chmod 0750 /etc/allod
 cat << 'ALLOD_EOF' > /etc/allod/watch.yaml
 mode: poller
 
@@ -1873,6 +1963,7 @@ digest:
   time: "%s"
 ALLOD_EOF
 
+chown allod-watch:allod-watch /etc/allod/watch.yaml
 chmod 600 /etc/allod/watch.yaml
 echo "✓ Configurazione salvata in /etc/allod/watch.yaml"
 
@@ -1885,13 +1976,17 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=allod-watch
+Group=allod-watch
 ExecStart=/usr/local/bin/allod-watch run -c /etc/allod/watch.yaml
 Restart=always
 RestartSec=10
 StandardOutput=journal
 StandardError=journal
 LimitNOFILE=65535
-ProtectSystem=full
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
 ProtectHome=true
 
 [Install]
@@ -1913,6 +2008,8 @@ echo ""
 # 6. Notifica Telegram
 %s`,
 			allodHost,
+			shaAmd64,
+			shaArm64,
 			allodHost,
 			allodHost,
 			nodeName,
