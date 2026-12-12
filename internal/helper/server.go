@@ -3533,6 +3533,27 @@ func getImmichUserUUIDFromDB(username string) string {
 	return uuid
 }
 
+func countShareUserDirs(baseShares string) int {
+	entries, err := os.ReadDir(baseShares)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == "public" || name == "photos" || name == "media" || name == "lost+found" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if validNameRegex.MatchString(name) {
+			count++
+		}
+	}
+	return count
+}
+
 // findImmichPhotosSource searches for the actual photos directory of a user in Immich storage.
 func findImmichPhotosSource(basePhotosRoot, username string) string {
 	storageRoot := getStorageBaseDir()
@@ -3582,8 +3603,15 @@ func findImmichPhotosSource(basePhotosRoot, username string) string {
 		} else {
 			var dbQueried bool
 			userUUID, dbQueried = queryImmichUserUUID(username)
-			// Only check disk for a single-user UUID if DB was unreachable (e.g. single-user offline/tests)
-			if userUUID == "" && !dbQueried {
+			sharesBase := filepath.Join(storageRoot, "shares")
+			if os.Getenv("ALLOD_STORAGE_DIR") == "" && basePhotosRoot != "" {
+				cleanBase := filepath.Clean(basePhotosRoot)
+				if strings.HasSuffix(filepath.ToSlash(cleanBase), "/photos/upload") {
+					sharesBase = filepath.Join(filepath.Dir(filepath.Dir(cleanBase)), "shares")
+				}
+			}
+			// Only check disk for a single-user UUID if DB was unreachable and at most 1 user share exists
+			if userUUID == "" && !dbQueried && countShareUserDirs(sharesBase) <= 1 {
 				var diskUUIDs []string
 				seenDiskUUID := make(map[string]bool)
 				for _, r := range roots {

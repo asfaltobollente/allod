@@ -1401,3 +1401,27 @@ func TestPatchSambaConfigRestrictsRootShare(t *testing.T) {
 		t.Errorf("expected 'browseable = no' in:\n%s", out1)
 	}
 }
+
+func TestFindImmichPhotosSourceNoSingleUUIDFallbackWithManyUsers(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tmp)
+
+	for _, u := range []string{"alice", "bob"} {
+		if err := os.MkdirAll(filepath.Join(tmp, "shares", u), 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loneUUID := "11111111-2222-3333-4444-555555555555"
+	libDir := filepath.Join(tmp, "photos", "upload", "library", loneUUID)
+	if err := os.MkdirAll(libDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libDir, "foto.jpg"), []byte("img"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := findImmichPhotosSource(filepath.Join(tmp, "photos", "upload"), "bob")
+	if strings.Contains(got, loneUUID) {
+		t.Fatalf("SECURITY: findImmichPhotosSource fell back to lone UUID %s with 2 users: %s", loneUUID, got)
+	}
+}
