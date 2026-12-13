@@ -198,7 +198,7 @@ func startAIWorkspaceImageBuild(startUnitsAfter bool) (started bool, err error) 
 			targetArch = "arm64"
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		defer cancel()
 
 		cmd := exec.CommandContext(ctx, "podman", "build",

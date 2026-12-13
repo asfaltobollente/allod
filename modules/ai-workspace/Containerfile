@@ -19,37 +19,58 @@ COPY --from=ui-builder /src /src
 RUN GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" \
     go build -tags embed_ui -trimpath -ldflags="-s -w" -o /out/llama-swap .
 
-FROM docker.io/library/debian:bookworm-slim AS cpp-builder
+FROM docker.io/library/debian:bookworm-slim AS llama-builder
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build git ca-certificates curl tar \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+RUN mkdir -p /out/lib && \
+    INSTALLED=0; \
+    if [ "${TARGETARCH}" = "amd64" ]; then \
+      LLAMA_URL="$(curl -fsSL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest \
+        | grep -oE 'https://[^"]+bin-ubuntu-x64\.tar\.gz' | head -n 1 || true)"; \
+      if [ -n "${LLAMA_URL}" ]; then \
+        echo "Downloading prebuilt llama.cpp: ${LLAMA_URL}" && \
+        curl -fL --retry 3 -o llama.tar.gz "${LLAMA_URL}" && \
+        tar -xzf llama.tar.gz && \
+        LLAMA_BIN="$(find . -name llama-server -type f | head -n 1)" && \
+        if [ -n "${LLAMA_BIN}" ]; then \
+          install -m 0755 "${LLAMA_BIN}" /out/llama-server && \
+          find "$(dirname "${LLAMA_BIN}")" -maxdepth 1 -name '*.so*' -exec cp -a {} /out/lib/ \; && \
+          INSTALLED=1; \
+        fi; \
+      fi; \
+    fi; \
+    if [ "${INSTALLED}" -ne 1 ]; then \
+      git clone --depth 1 https://github.com/ggml-org/llama.cpp.git && \
+      cd llama.cpp && \
+      if [ "${TARGETARCH}" = "amd64" ]; then \
+        CPU_FLAGS="-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF"; \
+      else \
+        CPU_FLAGS=""; \
+      fi && \
+      cmake -S . -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_NATIVE=OFF \
+        -DLLAMA_BUILD_TESTS=OFF \
+        -DLLAMA_BUILD_EXAMPLES=OFF \
+        -DLLAMA_BUILD_SERVER=ON \
+        -DLLAMA_CURL=OFF \
+        ${CPU_FLAGS} && \
+      cmake --build build --target llama-server --parallel 2 && \
+      install -m 0755 build/bin/llama-server /out/llama-server; \
+    fi
+
+FROM docker.io/library/debian:bookworm-slim AS sd-builder
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /build
-
-# Build llama-server (CPU-only, static libraries, Haswell AVX2-safe on amd64)
-RUN git clone --depth 1 https://github.com/ggml-org/llama.cpp.git \
-    && cd llama.cpp \
-    && if [ "${TARGETARCH}" = "amd64" ]; then \
-         CPU_FLAGS="-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF"; \
-       else \
-         CPU_FLAGS=""; \
-       fi \
-    && cmake -S . -B build -G Ninja \
-       -DCMAKE_BUILD_TYPE=Release \
-       -DBUILD_SHARED_LIBS=OFF \
-       -DGGML_NATIVE=OFF \
-       -DLLAMA_BUILD_TESTS=OFF \
-       -DLLAMA_BUILD_EXAMPLES=OFF \
-       -DLLAMA_BUILD_SERVER=ON \
-       -DLLAMA_CURL=OFF \
-       ${CPU_FLAGS} \
-    && cmake --build build --target llama-server --parallel "$(nproc)" \
-    && install -m 0755 build/bin/llama-server /usr/local/bin/llama-server \
-    && rm -rf /build/llama.cpp
-
-# Build sd-server from stable-diffusion.cpp (CPU-only, static libraries, Haswell AVX2-safe on amd64)
-RUN git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git \
+# Build sd-server with --parallel 2 to prevent OOM on 8 GB / 2-core hosts
+RUN git clone --depth 1 --recursive --shallow-submodules https://github.com/leejet/stable-diffusion.cpp.git \
     && cd stable-diffusion.cpp \
     && if [ "${TARGETARCH}" = "amd64" ]; then \
          CPU_FLAGS="-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF"; \
@@ -62,8 +83,9 @@ RUN git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.c
        -DGGML_NATIVE=OFF \
        -DSD_BUILD_EXAMPLES=ON \
        -DSD_BUILD_SERVER=ON \
+       -DSD_SERVER_BUILD_FRONTEND=OFF \
        ${CPU_FLAGS} \
-    && cmake --build build --target sd-server --parallel "$(nproc)" \
+    && cmake --build build --target sd-server --parallel 2 \
     && SD_BIN="$(find build -name sd-server -type f -executable | head -n 1)" \
     && test -n "${SD_BIN}" \
     && install -m 0755 "${SD_BIN}" /usr/local/bin/sd-server \
@@ -71,13 +93,15 @@ RUN git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.c
 
 FROM docker.io/library/debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates libgomp1 libstdc++6 \
+      ca-certificates libgomp1 libstdc++6 libcurl4 \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /app /models
+    && mkdir -p /app /models /usr/local/lib/llama
 
 COPY --from=go-builder /out/llama-swap /usr/local/bin/llama-swap
-COPY --from=cpp-builder /usr/local/bin/llama-server /usr/local/bin/llama-server
-COPY --from=cpp-builder /usr/local/bin/sd-server /usr/local/bin/sd-server
+COPY --from=llama-builder /out/llama-server /usr/local/bin/llama-server
+COPY --from=llama-builder /out/lib/ /usr/local/lib/llama/
+COPY --from=sd-builder /usr/local/bin/sd-server /usr/local/bin/sd-server
+RUN echo "/usr/local/lib/llama" > /etc/ld.so.conf.d/llama.conf && ldconfig
 
 WORKDIR /app
 EXPOSE 8080
