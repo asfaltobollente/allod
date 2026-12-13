@@ -294,7 +294,9 @@ func ensureSearchConfig() error {
 
 	settingsFile := filepath.Join(cfgDir, "settings.yml")
 	if fi, err := os.Stat(settingsFile); err == nil && fi.Size() > 0 {
-		chmodSecretFile(settingsFile)
+		if err := os.Chmod(settingsFile, 0640); err != nil {
+			_ = exec.Command("podman", "unshare", "chmod", "0640", settingsFile).Run()
+		}
 	} else {
 		secretKeyBytes := make([]byte, 32)
 		_, _ = rand.Read(secretKeyBytes)
@@ -360,7 +362,7 @@ func writeFileWithFallback(path string, content []byte, perm os.FileMode) error 
 	if filepath.Base(dir) == "secrets" {
 		createSecretDirWithFallback(dir)
 	} else {
-		createDirWithFallback(dir, 0775)
+		ensureDirIfMissingWithFallback(dir, 0755)
 	}
 	modeStr := formatChmodMode(perm)
 	fallbackGroup := "allod-data"
@@ -385,7 +387,7 @@ func writeFileWithFallback(path string, content []byte, perm os.FileMode) error 
 			_ = exec.Command("podman", "unshare", "chmod", modeStr, path).Run()
 		}
 	}
-	if fallbackGroup == "allod" {
+	if filepath.Base(dir) == "secrets" {
 		_ = exec.Command("chgrp", "allod", path).Run()
 	}
 	return nil

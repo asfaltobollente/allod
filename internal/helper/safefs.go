@@ -33,6 +33,23 @@ func lookupOwnerIDs(owner string) (uid, gid int) {
 	return uid, gid
 }
 
+// lookupUserPrimaryIDs resolves username into its numeric primary UID and GID (-1 if unknown).
+func lookupUserPrimaryIDs(username string) (uid, gid int) {
+	uid, gid = -1, -1
+	if username == "" {
+		return uid, gid
+	}
+	if u, err := user.Lookup(username); err == nil {
+		if n, errN := strconv.Atoi(u.Uid); errN == nil {
+			uid = n
+		}
+		if g, errG := strconv.Atoi(u.Gid); errG == nil {
+			gid = g
+		}
+	}
+	return uid, gid
+}
+
 // logFsErr reports a non-fatal chmod/chown failure (e.g. unprivileged dev run, exotic filesystem).
 func logFsErr(op, rel string, err error) {
 	if err == nil || errors.Is(err, fs.ErrPermission) && os.Geteuid() != 0 {

@@ -2839,9 +2839,10 @@ func defaultDataOwner() string {
 	return "root"
 }
 
-// hardenModuleSecretsInRoot locks <modID>/secrets and any files inside (plus search/config/settings.yml)
-// to 0750/0640 owned by ownerUID:allodGID without following symlinks.
-func hardenModuleSecretsInRoot(root *os.Root, modID string, ownerUID, allodGID int) {
+// hardenModuleSecretsInRoot locks <modID>/secrets and any files inside to 0750/0640 owned by
+// ownerUID:allodGID without following symlinks, and enforces 0640 on search/config/settings.yml
+// while keeping a userns-mapped GID (never unmapped 'allod') inside the :Z,U container mount.
+func hardenModuleSecretsInRoot(root *os.Root, modID string, ownerUID, ownerPrimaryGID, allodGID int) {
 	secRel := modID + "/secrets"
 	if fi, err := root.Lstat(secRel); err == nil && fi.IsDir() && fi.Mode()&os.ModeSymlink == 0 {
 		_ = ensureDirInRoot(root, secRel, 0750|os.ModeSetgid, ownerUID, allodGID)
@@ -2864,11 +2865,19 @@ func hardenModuleSecretsInRoot(root *os.Root, modID string, ownerUID, allodGID i
 		settingsRel := "search/config/settings.yml"
 		if fi, err := root.Lstat(settingsRel); err == nil && fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0 {
 			logFsErr("chmod", settingsRel, root.Chmod(settingsRel, 0640))
-			targetUID := ownerUID
-			if isContainerOwnedUID(fi, ownerUID) {
-				targetUID = -1
+			if curUID, curGID, ok := fileOwnerIDs(fi); ok {
+				if curUID == 0 && ownerUID > 0 {
+					logFsErr("chown", settingsRel, root.Chown(settingsRel, ownerUID, ownerPrimaryGID))
+				} else if curGID == allodGID {
+					// Heal files set to unmapped host group 'allod' inside :Z,U mount,
+					// which causes Podman rootless lchown EPERM on container start.
+					targetGID := ownerPrimaryGID
+					if curUID != 0 && curUID != ownerUID {
+						targetGID = curUID
+					}
+					logFsErr("chown", settingsRel, root.Chown(settingsRel, -1, targetGID))
+				}
 			}
-			logFsErr("chown", settingsRel, root.Chown(settingsRel, targetUID, allodGID))
 		}
 	}
 }
@@ -2918,6 +2927,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 	}
 	defer root.Close()
 	ownerUID, ownerGID := lookupOwnerIDs(owner)
+	_, ownerPrimaryGID := lookupUserPrimaryIDs(adminUser)
 	_, allodGID := lookupOwnerIDs(":allod")
 
 	if clean {
@@ -3026,7 +3036,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 			}
 			_ = chmodTreeWorldInRoot(root, slashRel)
 		default:
-			if err := ensureContainerVolumeDirInRoot(root, rel, ownerUID, ownerGID); err != nil {
+			if err := ensureContainerVolumeDirInRoot(root, rel, ownerUID, ownerPrimaryGID); err != nil {
 				return err
 			}
 		}
@@ -3042,7 +3052,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 		settingsKey := make([]byte, 32)
 		_, _ = rand.Read(settingsKey)
 		defaultSettings := fmt.Sprintf("# SearXNG configuration for Allod\nuse_default_settings: true\ngeneral:\n  debug: false\n  instance_name: \"Allod Search\"\nserver:\n  secret_key: \"%x\"\n  limiter: false\n  bind_address: \"0.0.0.0\"\n  port: 8080\nredis:\n  url: \"redis://search-valkey:6379/0\"\nsearch:\n  safe_search: 0\n  autocomplete: \"google\"\nui:\n  infinite_scroll: true\n", settingsKey)
-		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0640, ownerUID, allodGID); err != nil {
+		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0640, ownerUID, ownerPrimaryGID); err != nil {
 			return err
 		}
 		vkUID, vkGID := ownerUID, ownerGID
@@ -3064,7 +3074,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 		}
 	}
 
-	hardenModuleSecretsInRoot(root, modID, ownerUID, allodGID)
+	hardenModuleSecretsInRoot(root, modID, ownerUID, ownerPrimaryGID, allodGID)
 
 	return nil
 }

@@ -1639,3 +1639,37 @@ func TestPrepareModuleStoragePreservesContainerVolumeModes(t *testing.T) {
 		t.Fatalf("expected fresh cloud/postgres mode 0755 without setgid, got %v (err=%v)", fi.Mode(), err)
 	}
 }
+
+func TestHardenModuleSecretsHealsSettingsGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX ownership checks are skipped on Windows")
+	}
+	tmp := t.TempDir()
+	root, err := os.OpenRoot(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll("search/config", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("search/config/settings.yml", []byte("server:\n  secret_key: test\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := root.Lstat("search/config/settings.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	curUID, curGID, ok := fileOwnerIDs(fi)
+	if !ok {
+		t.Skip("unable to read numeric UID/GID")
+	}
+	hardenModuleSecretsInRoot(root, "search", curUID, curGID, curGID+99999)
+	fiAfter, err := root.Lstat("search/config/settings.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fiAfter.Mode().Perm() != 0640 {
+		t.Fatalf("expected mode 0640 on settings.yml, got %04o", fiAfter.Mode().Perm())
+	}
+}
