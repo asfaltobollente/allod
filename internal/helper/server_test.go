@@ -1598,3 +1598,41 @@ func TestFindExecutableReturnsEmpty(t *testing.T) {
 		t.Fatalf("expected fallback %q, got %q", fb, got)
 	}
 }
+
+func TestPrepareModuleStoragePreservesContainerVolumeModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not preserved on Windows")
+	}
+	tmp := t.TempDir()
+	pgDir := filepath.Join(tmp, "photos", "postgres")
+	vkDir := filepath.Join(tmp, "search", "valkey")
+	if err := os.MkdirAll(pgDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(vkDir, 0750); err != nil {
+		t.Fatal(err)
+	}
+	vkFile := filepath.Join(vkDir, "dump.rdb")
+	if err := os.WriteFile(vkFile, []byte("REDIS"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mod := range []string{"photos", "search", "cloud"} {
+		if err := PrepareModuleStorage(tmp, mod, false); err != nil {
+			t.Fatalf("PrepareModuleStorage(%s) failed: %v", mod, err)
+		}
+	}
+
+	if fi, err := os.Stat(pgDir); err != nil || fi.Mode().Perm() != 0700 || fi.Mode()&os.ModeSetgid != 0 {
+		t.Fatalf("expected photos/postgres to keep mode 0700 without setgid, got %v (err=%v)", fi.Mode(), err)
+	}
+	if fi, err := os.Stat(vkDir); err != nil || fi.Mode().Perm() != 0750 || fi.Mode()&os.ModeSetgid != 0 {
+		t.Fatalf("expected search/valkey to keep mode 0750 without setgid, got %v (err=%v)", fi.Mode(), err)
+	}
+	if fi, err := os.Stat(vkFile); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatalf("expected search/valkey/dump.rdb to keep mode 0600, got %v (err=%v)", fi.Mode(), err)
+	}
+	if fi, err := os.Stat(filepath.Join(tmp, "cloud", "postgres")); err != nil || fi.Mode().Perm() != 0755 || fi.Mode()&os.ModeSetgid != 0 {
+		t.Fatalf("expected fresh cloud/postgres mode 0755 without setgid, got %v (err=%v)", fi.Mode(), err)
+	}
+}

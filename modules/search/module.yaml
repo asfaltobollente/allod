@@ -33,6 +33,7 @@ images:
   - ref: docker.io/valkey/valkey
     tag: "8"
     channel: patch
+    args: ["valkey-server", "--save", "", "--appendonly", "no"]
 
 transitions:
   off -> standard: safe

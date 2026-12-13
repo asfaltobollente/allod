@@ -2864,7 +2864,11 @@ func hardenModuleSecretsInRoot(root *os.Root, modID string, ownerUID, allodGID i
 		settingsRel := "search/config/settings.yml"
 		if fi, err := root.Lstat(settingsRel); err == nil && fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0 {
 			logFsErr("chmod", settingsRel, root.Chmod(settingsRel, 0640))
-			logFsErr("chown", settingsRel, root.Chown(settingsRel, ownerUID, allodGID))
+			targetUID := ownerUID
+			if isContainerOwnedUID(fi, ownerUID) {
+				targetUID = -1
+			}
+			logFsErr("chown", settingsRel, root.Chown(settingsRel, targetUID, allodGID))
 		}
 	}
 }
@@ -2955,6 +2959,7 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 			filepath.Join(storageRoot, "media"),
 			filepath.Join(storageRoot, "media", "config"),
 			filepath.Join(storageRoot, "media", "cache"),
+			filepath.Join(storageRoot, "media", "data"),
 		}
 	case "passwords":
 		dirs = []string{
@@ -2996,21 +3001,34 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 		if errRel != nil {
 			return errRel
 		}
-		if err := ensureDirInRoot(root, rel, 0775|os.ModeSetgid, ownerUID, ownerGID); err != nil {
-			return err
-		}
-	}
-
-	// Recursively ensure ownership and group permissions without following symlinks
-	_ = chownTreeInRoot(root, modID, ownerUID, ownerGID, true)
-
-	if modID == "odysseus" {
-		for _, sub := range []string{"models", "local", "chroma", "data", "logs"} {
-			relSub := "odysseus/" + sub
-			if err := ensureDirInRoot(root, relSub, 0777|os.ModeSetgid, ownerUID, ownerGID); err != nil {
+		slashRel := filepath.ToSlash(rel)
+		switch {
+		case slashRel == modID || slashRel == "shares/public":
+			if err := ensureDirInRoot(root, rel, 0775|os.ModeSetgid, ownerUID, ownerGID); err != nil {
 				return err
 			}
-			_ = chmodTreeWorldInRoot(root, relSub)
+		case slashRel == modID+"/secrets":
+			if err := ensureDirInRoot(root, rel, 0750|os.ModeSetgid, ownerUID, allodGID); err != nil {
+				return err
+			}
+		case modID == "odysseus":
+			if fi, errStat := root.Lstat(slashRel); errStat == nil {
+				if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+					return fmt.Errorf("refusing to operate on %s: not a real directory", slashRel)
+				}
+				if curUID, ok := fileOwnerUID(fi); ok && curUID == 0 && ownerUID > 0 {
+					logFsErr("chown", slashRel, root.Chown(slashRel, ownerUID, ownerGID))
+				}
+			} else {
+				if err := ensureDirInRoot(root, rel, 0777|os.ModeSetgid, ownerUID, ownerGID); err != nil {
+					return err
+				}
+			}
+			_ = chmodTreeWorldInRoot(root, slashRel)
+		default:
+			if err := ensureContainerVolumeDirInRoot(root, rel, ownerUID, ownerGID); err != nil {
+				return err
+			}
 		}
 	}
 

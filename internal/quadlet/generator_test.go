@@ -629,6 +629,9 @@ func TestSearchModuleQuadlet(t *testing.T) {
 	if !strings.Contains(valkeyContent, "/search/valkey:/data:Z,U") {
 		t.Errorf("expected /search/valkey volume mount in sidecar, got:\n%s", valkeyContent)
 	}
+	if !strings.Contains(valkeyContent, `Exec=valkey-server --save "" --appendonly no`) {
+		t.Errorf("expected volatile Exec args on search-valkey sidecar, got:\n%s", valkeyContent)
+	}
 	if strings.Contains(valkeyContent, "PublishPort=") {
 		t.Errorf("expected no published port on valkey sidecar, got:\n%s", valkeyContent)
 	}
@@ -653,6 +656,28 @@ func TestSearchModuleQuadlet(t *testing.T) {
 		if fi, err := os.Stat(settingsFile); err == nil && fi.Mode().Perm() != 0640 {
 			t.Errorf("expected settings.yml 0640, got %04o", fi.Mode().Perm())
 		}
+	}
+}
+
+func TestEnsureStorageDirectoriesPreservesExistingContainerModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not preserved on Windows")
+	}
+	tempDir := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tempDir)
+
+	pgDir := filepath.Join(tempDir, "photos", "postgres")
+	if err := os.MkdirAll(pgDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	EnsureStorageDirectories("photos")
+
+	fi, err := os.Stat(pgDir)
+	if err != nil {
+		t.Fatalf("Stat(%s): %v", pgDir, err)
+	}
+	if fi.Mode().Perm() != 0700 {
+		t.Errorf("expected EnsureStorageDirectories to preserve 0700 on %s, got %04o", pgDir, fi.Mode().Perm())
 	}
 }
 

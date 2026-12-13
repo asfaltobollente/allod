@@ -167,19 +167,65 @@ func chmodTreeWorldInRoot(root *os.Root, rel string) error {
 	return applyTreePermsInRoot(root, rel, -1, -1, 0066, 0011)
 }
 
+// isContainerOwnedUID returns true when fi is owned by a non-root UID distinct from ownerUID
+// (e.g. a rootless Podman subuid mapped for valkey, postgres, www-data, or searxng).
+func isContainerOwnedUID(fi os.FileInfo, ownerUID int) bool {
+	curUID, ok := fileOwnerUID(fi)
+	return ok && ownerUID >= 0 && curUID != 0 && curUID != ownerUID
+}
+
+// ensureContainerVolumeDirInRoot creates a container-managed volume subdir with 0755 (no setgid)
+// when missing. Once created, it never steals container subuid ownership or overwrites modes
+// (such as Postgres 0700 or Valkey /data permissions); it only reassigns from host root (uid 0)
+// to a non-root panel ownerUID so rootless Podman :Z,U can mount it.
+func ensureContainerVolumeDirInRoot(root *os.Root, rel string, ownerUID, ownerGID int) error {
+	slashRel := filepath.ToSlash(rel)
+	fi, err := root.Lstat(slashRel)
+	if err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			return fmt.Errorf("refusing to operate on %s: not a real directory", slashRel)
+		}
+		if curUID, ok := fileOwnerUID(fi); ok && curUID == 0 && ownerUID > 0 {
+			logFsErr("chown", slashRel, root.Chown(slashRel, ownerUID, ownerGID))
+			logFsErr("chmod", slashRel, root.Chmod(slashRel, 0755))
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := root.MkdirAll(slashRel, 0755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", slashRel, err)
+	}
+	fi, err = root.Lstat(slashRel)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("refusing to operate on %s: not a real directory", slashRel)
+	}
+	logFsErr("chmod", slashRel, root.Chmod(slashRel, 0755))
+	logFsErr("chown", slashRel, root.Chown(slashRel, ownerUID, ownerGID))
+	return nil
+}
+
 // writeFileIfMissingInRoot creates rel with data when absent/empty, refusing symlinks.
+// Existing files owned by a container subuid keep their UID so container processes keep access.
 func writeFileIfMissingInRoot(root *os.Root, rel string, data []byte, mode os.FileMode, uid, gid int) error {
 	slashRel := filepath.ToSlash(rel)
 	fi, err := root.Lstat(slashRel)
 	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refusing to operate on %s: symlink", slashRel)
 	}
+	targetUID := uid
 	if err != nil || fi.Size() == 0 {
 		if errW := root.WriteFile(slashRel, data, mode); errW != nil {
 			return errW
 		}
+	} else if isContainerOwnedUID(fi, uid) {
+		targetUID = -1
 	}
 	logFsErr("chmod", slashRel, root.Chmod(slashRel, mode))
-	logFsErr("chown", slashRel, root.Chown(slashRel, uid, gid))
+	logFsErr("chown", slashRel, root.Chown(slashRel, targetUID, gid))
 	return nil
 }

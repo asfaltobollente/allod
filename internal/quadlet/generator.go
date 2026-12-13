@@ -120,6 +120,21 @@ func formatChmodMode(perm os.FileMode) string {
 	return fmt.Sprintf("%04o", mode)
 }
 
+// formatQuadletExecArgs joins Exec arguments for systemd Quadlet, quoting empty or whitespace-containing args.
+func formatQuadletExecArgs(args []string) string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		if a == "" {
+			out[i] = `""`
+		} else if strings.ContainsAny(a, " \t\n\"") {
+			out[i] = fmt.Sprintf("%q", a)
+		} else {
+			out[i] = a
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 func chmodSecretFile(secFile string) {
 	_ = os.Chmod(secFile, 0640)
 	_ = exec.Command("chgrp", "allod", secFile).Run()
@@ -224,7 +239,7 @@ FASTEMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
 func ensurePasswordsSecret() error {
 	resBaseDir := ResolvedStorageBaseDir()
 	createDirWithFallback(filepath.Join(resBaseDir, "passwords"), 0775)
-	createDirWithFallback(filepath.Join(resBaseDir, "passwords", "data"), 0775)
+	ensureDirIfMissingWithFallback(filepath.Join(resBaseDir, "passwords", "data"), 0755)
 	secDir := filepath.Join(resBaseDir, "passwords", "secrets")
 	createSecretDirWithFallback(secDir)
 	secFile := filepath.Join(secDir, "vaultwarden.env")
@@ -262,9 +277,9 @@ func ensureSearchConfig() error {
 	secDir := filepath.Join(resBaseDir, "search", "secrets")
 	valkeyDir := filepath.Join(resBaseDir, "search", "valkey")
 	createDirWithFallback(filepath.Join(resBaseDir, "search"), 0775)
-	createDirWithFallback(cfgDir, 0775)
+	ensureDirIfMissingWithFallback(cfgDir, 0755)
 	createSecretDirWithFallback(secDir)
-	createDirWithFallback(valkeyDir, 0775)
+	ensureDirIfMissingWithFallback(valkeyDir, 0755)
 
 	secKeyFile := filepath.Join(secDir, "searxng.env")
 	if fi, err := os.Stat(secKeyFile); err == nil && fi.Size() > 0 {
@@ -305,6 +320,15 @@ ui:
 		_ = writeFileWithFallback(settingsFile, []byte(defaultSettings), 0640)
 	}
 	return nil
+}
+
+// ensureDirIfMissingWithFallback creates path only when absent, never overwriting
+// existing container subuid ownership or strict container permissions (e.g. Postgres 0700).
+func ensureDirIfMissingWithFallback(path string, perm os.FileMode) {
+	if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
+		return
+	}
+	createDirWithFallback(path, perm)
 }
 
 func createDirWithFallback(path string, perm os.FileMode) {
@@ -473,10 +497,13 @@ func EnsureStorageDirectories(modID string) {
 	}
 
 	for _, d := range dirs {
-		if filepath.Base(d) == "secrets" {
+		switch {
+		case filepath.Base(d) == "secrets":
 			createSecretDirWithFallback(d)
-		} else {
+		case d == filepath.Join(baseDir, modID) || d == filepath.Join(baseDir, "shares") || strings.HasPrefix(d, filepath.Join(baseDir, "shares")+string(filepath.Separator)):
 			createDirWithFallback(d, 0775)
+		default:
+			ensureDirIfMissingWithFallback(d, 0755)
 		}
 	}
 
@@ -584,9 +611,13 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 	} else {
 		sb.WriteString("Network=allod\n")
 	}
-	if len(img.Args) > 0 {
-		args := make([]string, len(img.Args))
-		copy(args, img.Args)
+	execArgs := img.Args
+	if m.ID == "search" && strings.Contains(img.Ref, "valkey") && len(execArgs) == 0 {
+		execArgs = []string{"valkey-server", "--save", "", "--appendonly", "no"}
+	}
+	if len(execArgs) > 0 {
+		args := make([]string, len(execArgs))
+		copy(args, execArgs)
 		if m.ID == "backup" || strings.Contains(img.Ref, "rest-server") {
 			if len(args) > 0 && strings.HasPrefix(args[0], "-") {
 				args = append([]string{"/usr/bin/rest-server"}, args...)
@@ -602,7 +633,7 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 				args = append(args, "--path", "/data")
 			}
 		}
-		sb.WriteString(fmt.Sprintf("Exec=%s\n", strings.Join(args, " ")))
+		sb.WriteString(fmt.Sprintf("Exec=%s\n", formatQuadletExecArgs(args)))
 	}
 
 	// Only publish host ports on the primary container of the module.
