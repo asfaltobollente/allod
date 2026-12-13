@@ -319,6 +319,12 @@ ui:
 `, secretHex)
 		_ = writeFileWithFallback(settingsFile, []byte(defaultSettings), 0640)
 	}
+
+	valkeyConfFile := filepath.Join(valkeyDir, "valkey.conf")
+	if fi, err := os.Stat(valkeyConfFile); err != nil || fi.Size() == 0 {
+		valkeyConf := "# Allod Search: ephemeral in-memory Valkey cache (no RDB/AOF disk persistence)\nsave \"\"\nappendonly no\n"
+		_ = writeFileWithFallback(valkeyConfFile, []byte(valkeyConf), 0644)
+	}
 	return nil
 }
 
@@ -613,7 +619,7 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 	}
 	execArgs := img.Args
 	if m.ID == "search" && strings.Contains(img.Ref, "valkey") && len(execArgs) == 0 {
-		execArgs = []string{"valkey-server", "--save", "", "--appendonly", "no"}
+		execArgs = []string{"valkey-server", "/data/valkey.conf"}
 	}
 	if len(execArgs) > 0 {
 		args := make([]string, len(execArgs))

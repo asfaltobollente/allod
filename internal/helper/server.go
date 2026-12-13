@@ -3045,6 +3045,16 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 		if err := writeFileIfMissingInRoot(root, "search/config/settings.yml", []byte(defaultSettings), 0640, ownerUID, allodGID); err != nil {
 			return err
 		}
+		vkUID, vkGID := ownerUID, ownerGID
+		if fiVK, errVK := root.Lstat("search/valkey"); errVK == nil {
+			if dirUID, dirGID, okVK := fileOwnerIDs(fiVK); okVK && dirUID > 0 {
+				vkUID, vkGID = dirUID, dirGID
+			}
+		}
+		valkeyConf := "# Allod Search: ephemeral in-memory Valkey cache (no RDB/AOF disk persistence)\nsave \"\"\nappendonly no\n"
+		if err := writeFileIfMissingInRoot(root, "search/valkey/valkey.conf", []byte(valkeyConf), 0644, vkUID, vkGID); err != nil {
+			return err
+		}
 	} else if modID == "passwords" {
 		tokenBytes := make([]byte, 24)
 		_, _ = rand.Read(tokenBytes)

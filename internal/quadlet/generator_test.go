@@ -629,8 +629,15 @@ func TestSearchModuleQuadlet(t *testing.T) {
 	if !strings.Contains(valkeyContent, "/search/valkey:/data:Z,U") {
 		t.Errorf("expected /search/valkey volume mount in sidecar, got:\n%s", valkeyContent)
 	}
-	if !strings.Contains(valkeyContent, `Exec=valkey-server --save "" --appendonly no`) {
-		t.Errorf("expected volatile Exec args on search-valkey sidecar, got:\n%s", valkeyContent)
+	if !strings.Contains(valkeyContent, "Exec=valkey-server /data/valkey.conf") {
+		t.Errorf("expected valkey.conf Exec arg on search-valkey sidecar, got:\n%s", valkeyContent)
+	}
+	valkeyConfBytes, errVK := os.ReadFile(filepath.Join(tempDir, "search", "valkey", "valkey.conf"))
+	if errVK != nil {
+		t.Fatalf("failed to read generated valkey.conf: %v", errVK)
+	}
+	if !strings.Contains(string(valkeyConfBytes), `save ""`) || !strings.Contains(string(valkeyConfBytes), "appendonly no") {
+		t.Errorf("unexpected valkey.conf content:\n%s", string(valkeyConfBytes))
 	}
 	if strings.Contains(valkeyContent, "PublishPort=") {
 		t.Errorf("expected no published port on valkey sidecar, got:\n%s", valkeyContent)

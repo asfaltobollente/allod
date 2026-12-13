@@ -1632,6 +1632,9 @@ func TestPrepareModuleStoragePreservesContainerVolumeModes(t *testing.T) {
 	if fi, err := os.Stat(vkFile); err != nil || fi.Mode().Perm() != 0600 {
 		t.Fatalf("expected search/valkey/dump.rdb to keep mode 0600, got %v (err=%v)", fi.Mode(), err)
 	}
+	if fi, err := os.Stat(filepath.Join(vkDir, "valkey.conf")); err != nil || fi.Mode().Perm() != 0644 {
+		t.Fatalf("expected search/valkey/valkey.conf mode 0644, got %v (err=%v)", fi.Mode(), err)
+	}
 	if fi, err := os.Stat(filepath.Join(tmp, "cloud", "postgres")); err != nil || fi.Mode().Perm() != 0755 || fi.Mode()&os.ModeSetgid != 0 {
 		t.Fatalf("expected fresh cloud/postgres mode 0755 without setgid, got %v (err=%v)", fi.Mode(), err)
 	}
