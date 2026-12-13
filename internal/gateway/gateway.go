@@ -71,6 +71,13 @@ var DefaultRoutes = []Route{
 		Title:        "Allod Odysseus (AI Assistant)",
 		Description:  "Assistente IA e spazio di lavoro cognitivo locale.",
 	},
+	{
+		ModuleID:     "ai-workspace",
+		ExternalPort: 3000,
+		InternalPort: 13000,
+		Title:        "Allod AI Workspace (Open WebUI)",
+		Description:  "Chat AI locale e generazione immagini on-demand con llama-swap e Open WebUI.",
+	},
 }
 
 // Gateway manages all TLS listeners and reverse proxies for Allod modules.

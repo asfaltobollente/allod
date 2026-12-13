@@ -83,6 +83,8 @@ var AllowedServiceUnits = []string{
 	"odysseus",
 	"odysseus-chroma",
 	"odysseus-searxng",
+	"ai-workspace",
+	"ai-workspace-llama-swap",
 	"passwords",
 	"passwords-server",
 	"search",
@@ -3000,6 +3002,14 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 			filepath.Join(storageRoot, "odysseus", "models"),
 			filepath.Join(storageRoot, "odysseus", "local"),
 		}
+	case "ai-workspace":
+		dirs = []string{
+			filepath.Join(storageRoot, "ai-workspace"),
+			filepath.Join(storageRoot, "ai-workspace", "data"),
+			filepath.Join(storageRoot, "ai-workspace", "models"),
+			filepath.Join(storageRoot, "ai-workspace", "config"),
+			filepath.Join(storageRoot, "ai-workspace", "secrets"),
+		}
 	default:
 		dirs = []string{
 			filepath.Join(storageRoot, modID),
@@ -3072,6 +3082,16 @@ func PrepareModuleStorageAs(storageRoot, modID string, clean bool, ownerUser str
 		if err := writeFileIfMissingInRoot(root, "passwords/secrets/vaultwarden.env", []byte(content), 0640, ownerUID, allodGID); err != nil {
 			return err
 		}
+	} else if modID == "ai-workspace" {
+		secretBytes := make([]byte, 32)
+		_, _ = rand.Read(secretBytes)
+		envContent := BuildAIWorkspaceEnv(fmt.Sprintf("%x", secretBytes))
+		if err := writeFileIfMissingInRoot(root, "ai-workspace/secrets/ai-workspace.env", []byte(envContent), 0640, ownerUID, allodGID); err != nil {
+			return err
+		}
+		if err := writeFileIfMissingInRoot(root, "ai-workspace/config/config.yaml", []byte(DefaultAIWorkspaceConfigYAML()), 0644, ownerUID, ownerPrimaryGID); err != nil {
+			return err
+		}
 	}
 
 	hardenModuleSecretsInRoot(root, modID, ownerUID, ownerPrimaryGID, allodGID)
@@ -3102,7 +3122,7 @@ func AutoHealStoragePermissions() {
 			log.Printf("[STORAGE] open root %s: %v", storageRoot, errRoot)
 		}
 
-		for _, mod := range []string{"cloud", "photos", "backup", "media", "passwords", "search", "odysseus", "shares"} {
+		for _, mod := range []string{"cloud", "photos", "backup", "media", "passwords", "search", "odysseus", "ai-workspace", "shares"} {
 			if err := PrepareModuleStorage(storageRoot, mod, false); err != nil {
 				log.Printf("[STORAGE] auto-heal module %s: %v", mod, err)
 			}

@@ -65,13 +65,14 @@ func Generate(modID string, m *manifest.Manifest, levelName string) (*GenerateRe
 		isPrimary := (i == 0)
 		suffix := ""
 		if !isPrimary {
-			parts := strings.Split(img.Ref, "/")
-			shortName := parts[len(parts)-1]
-			suffix = "-" + shortName
+			suffix = "-" + imageShortName(img.Ref)
 		}
 		filename := modID + suffix + ".container"
 		content := generateContainer(modID+suffix, m, img, level, isPrimary)
 		result.Files[filename] = content
+	}
+	if modID == "ai-workspace" {
+		result.Files["ai-workspace-internal.network"] = GenerateAIWorkspaceInternalNetwork()
 	}
 
 	return result, nil
@@ -97,11 +98,17 @@ func generateRandomPassword(length int) (string, error) {
 // IsGatewayModule returns true if the module's HTTP traffic is handled and terminated by the Allod TLS Gateway.
 func IsGatewayModule(modID string) bool {
 	switch modID {
-	case "passwords", "photos", "cloud", "media", "search", "odysseus":
+	case "passwords", "photos", "cloud", "media", "search", "odysseus", "ai-workspace":
 		return true
 	default:
 		return false
 	}
+}
+
+func imageShortName(ref string) string {
+	parts := strings.Split(ref, "/")
+	shortName := parts[len(parts)-1]
+	return strings.TrimPrefix(shortName, "allod-")
 }
 
 // GetInternalPort returns the loopback internal port where the module container listens behind the TLS Gateway.
@@ -330,6 +337,43 @@ ui:
 	return nil
 }
 
+func ensureAIWorkspaceConfig() error {
+	resBaseDir := ResolvedStorageBaseDir()
+	base := filepath.Join(resBaseDir, "ai-workspace")
+	cfgDir := filepath.Join(base, "config")
+	secDir := filepath.Join(base, "secrets")
+	createDirWithFallback(base, 0775)
+	ensureDirIfMissingWithFallback(filepath.Join(base, "data"), 0755)
+	ensureDirIfMissingWithFallback(filepath.Join(base, "models"), 0755)
+	ensureDirIfMissingWithFallback(cfgDir, 0755)
+	createSecretDirWithFallback(secDir)
+
+	envFile := filepath.Join(secDir, "ai-workspace.env")
+	if fi, err := os.Stat(envFile); err == nil && fi.Size() > 0 {
+		chmodSecretFile(envFile)
+	} else {
+		secretHex, err := generateRandomHex(32)
+		if err != nil {
+			secretHex = "allod_ai_workspace_webui_secret_key_change_me"
+		}
+		_ = writeFileWithFallback(envFile, []byte(helper.BuildAIWorkspaceEnv(secretHex)), 0640)
+	}
+
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	if fi, err := os.Stat(cfgFile); err != nil || fi.Size() == 0 {
+		_ = writeFileWithFallback(cfgFile, []byte(helper.DefaultAIWorkspaceConfigYAML()), 0644)
+	}
+	return nil
+}
+
+func generateRandomHex(numBytes int) (string, error) {
+	b := make([]byte, numBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", b), nil
+}
+
 // ensureDirIfMissingWithFallback creates path only when absent, never overwriting
 // existing container subuid ownership or strict container permissions (e.g. Postgres 0700).
 func ensureDirIfMissingWithFallback(path string, perm os.FileMode) {
@@ -498,6 +542,14 @@ func EnsureStorageDirectories(modID string) {
 			filepath.Join(baseDir, "search", "valkey"),
 			filepath.Join(baseDir, "search", "secrets"),
 		}
+	case "ai-workspace":
+		dirs = []string{
+			filepath.Join(baseDir, "ai-workspace"),
+			filepath.Join(baseDir, "ai-workspace", "data"),
+			filepath.Join(baseDir, "ai-workspace", "models"),
+			filepath.Join(baseDir, "ai-workspace", "config"),
+			filepath.Join(baseDir, "ai-workspace", "secrets"),
+		}
 	default:
 		dirs = []string{
 			filepath.Join(baseDir, modID),
@@ -533,6 +585,8 @@ func EnsureStorageDirectories(modID string) {
 		_ = ensurePasswordsSecret()
 	case "search":
 		_ = ensureSearchConfig()
+	case "ai-workspace":
+		_ = ensureAIWorkspaceConfig()
 	}
 }
 
@@ -584,6 +638,15 @@ NetworkName=allod
 `
 }
 
+// GenerateAIWorkspaceInternalNetwork returns the isolated internal Podman network for ai-workspace.
+func GenerateAIWorkspaceInternalNetwork() string {
+	return `[Network]
+NetworkName=ai-workspace-internal
+Internal=true
+Driver=bridge
+`
+}
+
 // EnsureAllodNetwork creates allod.network in the systemd quadlet directory if missing.
 func EnsureAllodNetwork(outDir string) {
 	_ = os.MkdirAll(outDir, 0755)
@@ -603,8 +666,7 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 	sb.WriteString("After=network-online.target\n")
 	if isPrimary && len(m.Images) > 1 {
 		for i := 1; i < len(m.Images); i++ {
-			parts := strings.Split(m.Images[i].Ref, "/")
-			shortName := parts[len(parts)-1]
+			shortName := imageShortName(m.Images[i].Ref)
 			sb.WriteString(fmt.Sprintf("Requires=%s-%s.service\n", m.ID, shortName))
 			sb.WriteString(fmt.Sprintf("After=%s-%s.service\n", m.ID, shortName))
 		}
@@ -616,6 +678,11 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 	sb.WriteString(fmt.Sprintf("ContainerName=%s\n", unitName))
 	if strings.Contains(img.Ref, "cloudflared") || strings.Contains(img.Ref, "netbird") || m.ID == "network" {
 		sb.WriteString("Network=host\n")
+	} else if m.ID == "ai-workspace" {
+		if isPrimary {
+			sb.WriteString("Network=allod\n")
+		}
+		sb.WriteString("Network=ai-workspace-internal.network\n")
 	} else {
 		sb.WriteString("Network=allod\n")
 	}
@@ -733,6 +800,17 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 		} else if strings.Contains(img.Ref, "valkey") {
 			sb.WriteString(fmt.Sprintf("Volume=%s/search/valkey:/data:Z,U\n", baseDir))
 		}
+	case "ai-workspace":
+		_ = ensureAIWorkspaceConfig()
+		if isPrimary {
+			sb.WriteString(fmt.Sprintf("Volume=%s/ai-workspace/data:/app/backend/data:Z,U\n", baseDir))
+			sb.WriteString(fmt.Sprintf("EnvironmentFile=%s/ai-workspace/secrets/ai-workspace.env\n", baseDir))
+		} else {
+			sb.WriteString("# Optional local debug access to llama-swap /ui (uncomment + daemon-reload + restart):\n")
+			sb.WriteString("# PublishPort=127.0.0.1:8090:8080\n")
+			sb.WriteString(fmt.Sprintf("Volume=%s/ai-workspace/models:/models:Z,U\n", baseDir))
+			sb.WriteString(fmt.Sprintf("Volume=%s/ai-workspace/config/config.yaml:/app/config.yaml:ro,Z\n", baseDir))
+		}
 	default:
 		sb.WriteString(fmt.Sprintf("Volume=%s/%s:/data:Z,U\n", baseDir, m.ID))
 	}
@@ -754,7 +832,15 @@ func generateContainer(unitName string, m *manifest.Manifest, img manifest.Image
 	sb.WriteString("RestartSec=5s\n")
 	sb.WriteString("TimeoutStartSec=900s\n")
 	sb.WriteString("SuccessExitStatus=0 143 137\n")
-	if level.RAMMB > 0 {
+	if m.ID == "ai-workspace" {
+		if isPrimary {
+			sb.WriteString("MemoryHigh=800M\n")
+			sb.WriteString("MemoryMax=1.2G\n")
+		} else {
+			sb.WriteString("MemoryHigh=4.5G\n")
+			sb.WriteString("MemoryMax=5.5G\n")
+		}
+	} else if level.RAMMB > 0 {
 		sb.WriteString(fmt.Sprintf("MemoryMax=%dM\n", level.RAMMB))
 	}
 

@@ -73,7 +73,7 @@ func (u *Updater) CheckUpdates(modulesDir string, cfg *config.Config, st *state.
 		modulesDir = "modules"
 	}
 
-	knownModules := []string{"cloud", "photos", "media", "passwords", "search", "network", "backup", "odysseus", "shares", "storage", "watch"}
+	knownModules := []string{"cloud", "photos", "media", "passwords", "search", "network", "backup", "odysseus", "ai-workspace", "shares", "storage", "watch"}
 
 	for _, modID := range knownModules {
 		// 1. Native / System services

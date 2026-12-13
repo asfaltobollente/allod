@@ -1640,6 +1640,31 @@ func TestPrepareModuleStoragePreservesContainerVolumeModes(t *testing.T) {
 	}
 }
 
+func TestPrepareAIWorkspaceStorage(t *testing.T) {
+	tmp := t.TempDir()
+	if err := PrepareModuleStorage(tmp, "ai-workspace", false); err != nil {
+		t.Fatalf("PrepareModuleStorage(ai-workspace) failed: %v", err)
+	}
+	for _, p := range []string{
+		filepath.Join(tmp, "ai-workspace", "data"),
+		filepath.Join(tmp, "ai-workspace", "models"),
+		filepath.Join(tmp, "ai-workspace", "config", "config.yaml"),
+		filepath.Join(tmp, "ai-workspace", "secrets", "ai-workspace.env"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s to exist: %v", p, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(tmp, "ai-workspace", "secrets", "ai-workspace.env")); err != nil || fi.Mode().Perm() != 0640 {
+			t.Fatalf("expected 0640 on ai-workspace.env, got %v (err=%v)", fi.Mode(), err)
+		}
+		if fi, err := os.Stat(filepath.Join(tmp, "ai-workspace", "config", "config.yaml")); err != nil || fi.Mode().Perm() != 0644 {
+			t.Fatalf("expected 0644 on config.yaml, got %v (err=%v)", fi.Mode(), err)
+		}
+	}
+}
+
 func TestHardenModuleSecretsHealsSettingsGroup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX ownership checks are skipped on Windows")

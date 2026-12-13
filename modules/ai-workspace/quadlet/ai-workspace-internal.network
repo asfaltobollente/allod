@@ -1,0 +1,4 @@
+[Network]
+NetworkName=ai-workspace-internal
+Internal=true
+Driver=bridge

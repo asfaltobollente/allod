@@ -313,6 +313,26 @@ func ScanDatasetTree(storageRoot string, validUsers []string, selectedPaths map[
 		})
 	}
 
+	// 3c-bis. AI Workspace (llama-swap + Open WebUI) - chats/config included, GGUF models excluded
+	aiWorkspacePath := filepath.Join(storageRoot, "ai-workspace")
+	aiWorkspaceData := filepath.Join(aiWorkspacePath, "data")
+	aiWorkspaceCfg := filepath.Join(aiWorkspacePath, "config")
+	if _, err := os.Stat(aiWorkspacePath); err == nil {
+		aiSize := FastDirSize(aiWorkspaceData) + FastDirSize(aiWorkspaceCfg)
+		aiSel := selectedPaths[aiWorkspaceData] || selectedPaths[aiWorkspaceCfg] || selectedPaths[aiWorkspacePath]
+		items = append(items, &DatasetItem{
+			ID:            "module-ai-workspace",
+			Name:          "AI Workspace (Chat & Config, Modelli Esclusi)",
+			Path:          aiWorkspaceData,
+			Category:      "module",
+			Level:         0,
+			SizeBytes:     aiSize,
+			SizeFormatted: FormatBytes(aiSize),
+			Selected:      aiSel,
+			Description:   "Storico chat Open WebUI e config.yaml llama-swap (i modelli .gguf non vengono duplicati nel backup)",
+		})
+	}
+
 	// 3d. Media (Jellyfin) - Config and library metadata ONLY
 	mediaConfigPath := filepath.Join(storageRoot, "media", "config")
 	if _, err := os.Stat(mediaConfigPath); err == nil {

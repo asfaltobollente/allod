@@ -637,6 +637,13 @@ func getStorageInfo(modID string) (string, string, int64, bool, []VolumeMountInf
 			{HostPath: filepath.Join(modPath, "secrets"), ContainerPath: "/secrets"},
 			{HostPath: filepath.Join(modPath, "logs"), ContainerPath: "/app/logs"},
 		}
+	case "ai-workspace":
+		mounts = []VolumeMountInfo{
+			{HostPath: filepath.Join(modPath, "data"), ContainerPath: "/app/backend/data"},
+			{HostPath: filepath.Join(modPath, "models"), ContainerPath: "/models"},
+			{HostPath: filepath.Join(modPath, "config"), ContainerPath: "/app/config.yaml"},
+			{HostPath: filepath.Join(modPath, "secrets"), ContainerPath: "/secrets"},
+		}
 	case "passwords":
 		mounts = []VolumeMountInfo{
 			{HostPath: filepath.Join(modPath, "data"), ContainerPath: "/data"},
@@ -985,7 +992,8 @@ func autoMigrateLegacyQuadlets() {
 		"photos":    {legacyPort: "2283:2283", internalPort: "127.0.0.1:12283:2283"},
 		"cloud":     {legacyPort: "8443:80", internalPort: "127.0.0.1:18443:80"},
 		"media":     {legacyPort: "8096:8096", internalPort: "127.0.0.1:18096:8096"},
-		"odysseus":  {legacyPort: "7000:7000", internalPort: "127.0.0.1:17000:7000"},
+		"odysseus":     {legacyPort: "7000:7000", internalPort: "127.0.0.1:17000:7000"},
+		"ai-workspace": {legacyPort: "3000:8080", internalPort: "127.0.0.1:13000:8080"},
 	}
 
 	needsReload := false
@@ -2551,6 +2559,7 @@ echo ""
 		// Start secondary containers first if any
 		_ = exec.Command("systemctl", "--user", "start", req.Module+"-postgres").Run()
 		_ = exec.Command("systemctl", "--user", "start", req.Module+"-valkey").Run()
+		_ = exec.Command("systemctl", "--user", "start", req.Module+"-llama-swap").Run()
 
 		startOut, err := exec.Command("systemctl", "--user", "start", req.Module).CombinedOutput()
 		if err != nil {
@@ -3133,6 +3142,7 @@ echo ""
 
 				_ = exec.Command("systemctl", "--user", "start", "--no-block", modID+"-postgres").Run()
 				_ = exec.Command("systemctl", "--user", "start", "--no-block", modID+"-valkey").Run()
+				_ = exec.Command("systemctl", "--user", "start", "--no-block", modID+"-llama-swap").Run()
 				err := exec.Command("systemctl", "--user", "start", "--no-block", modID).Run()
 				if err != nil {
 					report.WriteString(fmt.Sprintf("  ✗ %-12s Errore avvio: %v\n", modID, err))
@@ -3161,6 +3171,7 @@ echo ""
 				_ = exec.Command("systemctl", "--user", "stop", modID).Run()
 				_ = exec.Command("systemctl", "--user", "stop", modID+"-postgres").Run()
 				_ = exec.Command("systemctl", "--user", "stop", modID+"-valkey").Run()
+				_ = exec.Command("systemctl", "--user", "stop", modID+"-llama-swap").Run()
 				report.WriteString(fmt.Sprintf("  ⏹ %-12s Fermato\n", modID))
 			}
 		}
@@ -4496,7 +4507,7 @@ WantedBy=default.target
 			}
 
 			// If the module has sidecar or dependency units (e.g. search-valkey, photos-valkey, photos-postgres, allod-network), append their diagnostics
-			sidecars := []string{modName + "-valkey", modName + "-postgres", modName + "-chroma", modName + "-searxng", "allod-network"}
+			sidecars := []string{modName + "-valkey", modName + "-postgres", modName + "-chroma", modName + "-searxng", modName + "-llama-swap", "allod-network"}
 			for _, sc := range sidecars {
 				scStatus, _ := exec.Command("systemctl", "--user", "status", sc).CombinedOutput()
 				scStatusStr := string(scStatus)

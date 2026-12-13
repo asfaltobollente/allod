@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/asfaltobollente/allod/internal/manifest"
+	"gopkg.in/yaml.v3"
 )
 
 func TestGenerateNativeModule(t *testing.T) {
@@ -685,6 +686,125 @@ func TestEnsureStorageDirectoriesPreservesExistingContainerModes(t *testing.T) {
 	}
 	if fi.Mode().Perm() != 0700 {
 		t.Errorf("expected EnsureStorageDirectories to preserve 0700 on %s, got %04o", pgDir, fi.Mode().Perm())
+	}
+}
+
+func TestAIWorkspaceQuadletsAndConfig(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("ALLOD_STORAGE_DIR", tempDir)
+
+	m, err := manifest.LoadManifest(filepath.Join("..", "..", "modules", "ai-workspace", "module.yaml"))
+	if err != nil {
+		t.Fatalf("LoadManifest(ai-workspace) failed: %v", err)
+	}
+	res, err := Generate("ai-workspace", m, "standard")
+	if err != nil {
+		t.Fatalf("Generate(ai-workspace) failed: %v", err)
+	}
+	if len(res.Files) != 3 {
+		t.Fatalf("expected 3 generated Quadlet files for ai-workspace, got %d", len(res.Files))
+	}
+
+	netUnit, ok := res.Files["ai-workspace-internal.network"]
+	if !ok || !strings.Contains(netUnit, "Internal=true") || !strings.Contains(netUnit, "NetworkName=ai-workspace-internal") {
+		t.Fatalf("unexpected ai-workspace-internal.network:\n%s", netUnit)
+	}
+
+	mainUnit, ok := res.Files["ai-workspace.container"]
+	if !ok {
+		t.Fatalf("missing ai-workspace.container")
+	}
+	for _, want := range []string{
+		"Image=ghcr.io/open-webui/open-webui:main",
+		"Requires=ai-workspace-llama-swap.service",
+		"Network=allod",
+		"Network=ai-workspace-internal.network",
+		"PublishPort=127.0.0.1:13000:8080",
+		"/ai-workspace/data:/app/backend/data:Z,U",
+		"/ai-workspace/secrets/ai-workspace.env",
+		"MemoryHigh=800M",
+		"MemoryMax=1.2G",
+	} {
+		if !strings.Contains(mainUnit, want) {
+			t.Errorf("ai-workspace.container missing %q:\n%s", want, mainUnit)
+		}
+	}
+
+	swapUnit, ok := res.Files["ai-workspace-llama-swap.container"]
+	if !ok {
+		t.Fatalf("missing ai-workspace-llama-swap.container")
+	}
+	for _, want := range []string{
+		"Image=localhost/allod-llama-swap:avx2",
+		"Network=ai-workspace-internal.network",
+		"# PublishPort=127.0.0.1:8090:8080",
+		"/ai-workspace/models:/models:Z,U",
+		"/ai-workspace/config/config.yaml:/app/config.yaml:ro,Z",
+		"MemoryHigh=4.5G",
+		"MemoryMax=5.5G",
+	} {
+		if !strings.Contains(swapUnit, want) {
+			t.Errorf("ai-workspace-llama-swap.container missing %q:\n%s", want, swapUnit)
+		}
+	}
+	if strings.Contains(swapUnit, "Network=allod") {
+		t.Errorf("llama-swap container must stay isolated on internal network:\n%s", swapUnit)
+	}
+
+	// Verify generated Open WebUI lightweight env
+	envBytes, err := os.ReadFile(filepath.Join(tempDir, "ai-workspace", "secrets", "ai-workspace.env"))
+	if err != nil {
+		t.Fatalf("failed reading ai-workspace.env: %v", err)
+	}
+	envStr := string(envBytes)
+	for _, want := range []string{
+		"OPENAI_API_BASE_URL=http://ai-workspace-llama-swap:8080/v1",
+		"ENABLE_OLLAMA_API=false",
+		"ENABLE_IMAGE_GENERATION=true",
+		"IMAGE_GENERATION_ENGINE=openai",
+		"RAG_EMBEDDING_ENGINE=openai",
+	} {
+		if !strings.Contains(envStr, want) {
+			t.Errorf("ai-workspace.env missing %q:\n%s", want, envStr)
+		}
+	}
+
+	// Verify both module config.yaml and generated runtime config.yaml parse as valid YAML
+	for _, cfgPath := range []string{
+		filepath.Join("..", "..", "modules", "ai-workspace", "config.yaml"),
+		filepath.Join(tempDir, "ai-workspace", "config", "config.yaml"),
+	} {
+		rawCfg, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("failed reading %s: %v", cfgPath, err)
+		}
+		var parsed struct {
+			GlobalTTL int `yaml:"globalTTL"`
+			Groups    map[string]struct {
+				Swap      bool     `yaml:"swap"`
+				Exclusive bool     `yaml:"exclusive"`
+				Members   []string `yaml:"members"`
+			} `yaml:"groups"`
+			Models map[string]struct {
+				TTL int    `yaml:"ttl"`
+				Cmd string `yaml:"cmd"`
+			} `yaml:"models"`
+		}
+		if err := yaml.Unmarshal(rawCfg, &parsed); err != nil {
+			t.Fatalf("invalid YAML in %s: %v", cfgPath, err)
+		}
+		if parsed.GlobalTTL != 180 {
+			t.Errorf("%s: expected globalTTL 180, got %d", cfgPath, parsed.GlobalTTL)
+		}
+		grp, ok := parsed.Groups["ai-workspace-exclusive"]
+		if !ok || !grp.Swap || !grp.Exclusive || len(grp.Members) != 3 {
+			t.Errorf("%s: unexpected exclusive group config: %+v", cfgPath, grp)
+		}
+		for _, mID := range []string{"gemma-3-1b-q4", "qwen3-4b-q4", "sd-turbo"} {
+			if _, ok := parsed.Models[mID]; !ok {
+				t.Errorf("%s: missing model %q", cfgPath, mID)
+			}
+		}
 	}
 }
 

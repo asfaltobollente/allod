@@ -102,7 +102,8 @@ function getModuleIcon(modID) {
     'media': '🎬',
     'passwords': '🔑',
     'search': '🔍',
-    'odysseus': '🧠'
+    'odysseus': '🧠',
+    'ai-workspace': '✨'
   };
   return icons[modID] || '📦';
 }
@@ -370,6 +371,18 @@ function renderLaunchpad() {
       path: null,
       primaryActionText: '🤖 Apri Workspace AI',
       secondaryActionText: '🔑 Password temporanea'
+    },
+    {
+      id: 'ai-workspace',
+      name: 'AI Workspace (Open WebUI)',
+      icon: '✨',
+      color: '#6366f1',
+      desc: 'Chat LLM/SLM on-demand e generazione immagini CPU AVX2 tramite llama-swap + Open WebUI.',
+      port: 3000,
+      url: `https://${activeHost}:3000`,
+      path: null,
+      primaryActionText: '✨ Apri Open WebUI',
+      secondaryActionText: null
     },
     {
       id: 'shares',
@@ -1198,6 +1211,14 @@ const moduleTechInfo = {
       linkPort: 7000,
       linkProtocol: 'https'
     },
+    'ai-workspace': {
+      product: 'Open WebUI + llama-swap (CPU AVX2)',
+      desc: 'On-demand local LLM/SLM chat and distilled image generation with 180s idle TTL unloading.',
+      db: 'SQLite (/app/backend/data) + GGUF /models',
+      dbNote: 'Max 1 active model in RAM via exclusive hot-swap; local embeddings/STT disabled at startup.',
+      linkPort: 3000,
+      linkProtocol: 'https'
+    },
     passwords: {
       product: 'Vaultwarden (Bitwarden Server)',
       desc: 'End-to-end encrypted password and secrets manager, fully compatible with official Bitwarden apps and browser extensions.',
@@ -1282,6 +1303,14 @@ const moduleTechInfo = {
       db: 'ChromaDB + SQLite (Embedded)',
       dbNote: 'Database vettoriale per memoria semantica RAG e archiviazione conversazioni SQLite.',
       linkPort: 7000,
+      linkProtocol: 'https'
+    },
+    'ai-workspace': {
+      product: 'Open WebUI + llama-swap (CPU AVX2)',
+      desc: 'Chat AI locale on-demand e generazione immagini CPU-friendly con scaricamento automatico dopo 180s di inattività.',
+      db: 'SQLite (/app/backend/data) + GGUF /models',
+      dbNote: 'Massimo 1 modello attivo in RAM con hot-swap esclusivo; embedding e Whisper locali disattivati all\'avvio.',
+      linkPort: 3000,
       linkProtocol: 'https'
     },
     passwords: {
@@ -2714,6 +2743,7 @@ function renderBackupDatasetTree() {
       if (m.id.includes('photos')) icon = '📸';
       else if (m.id.includes('cloud')) icon = '☁️';
       else if (m.id.includes('odysseus')) icon = '🤖';
+      else if (m.id.includes('ai-workspace')) icon = '✨';
       else if (m.id.includes('media')) icon = '🎬';
 
       html += `
@@ -8113,7 +8143,8 @@ const MODULE_DISPLAY_ICONS = {
   storage: '💾',
   shares: '📁',
   watch: '⏱️',
-  odysseus: '🧠'
+  odysseus: '🧠',
+  'ai-workspace': '✨'
 };
 
 async function openModuleUpdateModal(modId) {

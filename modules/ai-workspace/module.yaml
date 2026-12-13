@@ -1,0 +1,57 @@
+id: ai-workspace
+tier: optional
+provides: [ai-workspace, local-llm, image-generation]
+conflicts: []
+platforms: [amd64, arm64]
+
+levels:
+  off:
+    ram_mb: 0
+  standard:
+    ram_mb: 5500
+    disk_gb: 15
+    requires:
+      modules: [storage]
+      cpu_flags: [avx2]
+      total_ram_mb: 7500
+    grants:
+      - Open WebUI leggera senza embedding/Whisper locali all'avvio
+      - Router llama-swap on-demand con hot-swap esclusivo (massimo 1 modello attivo in RAM)
+      - Scaricamento automatico dalla RAM dopo 180 secondi di inattività (TTL)
+      - Preset CPU AVX2 pronti per SLM (Gemma 3 1B), LLM (Qwen3 4B) e immagini (SD-Turbo GGUF)
+    lacks:
+      - Accelerazione GPU dedicata (esecuzione solo CPU Haswell AVX2)
+      - Modelli multipli caricati simultaneamente
+    notes_arm64: "Supportato su ARM64 compilando il Containerfile senza flag x86 AVX2; richiede almeno 8 GB di RAM di sistema."
+
+ports:
+  - n: 3000
+    container_port: 8080
+    scope: lan
+    share: member
+
+privileges:
+  userns: rootless
+  devices: []
+  caps: []
+
+images:
+  - ref: ghcr.io/open-webui/open-webui
+    tag: "main"
+    channel: pinned
+  - ref: localhost/allod-llama-swap
+    tag: "avx2"
+    channel: pinned
+
+transitions:
+  off -> standard: safe
+  standard -> off: safe
+
+datasets:
+  - id: ai-workspace
+    includes: [data, config]
+    excludes: [models]
+
+help:
+  en: help/ai-workspace.en.md
+  it: help/ai-workspace.it.md
