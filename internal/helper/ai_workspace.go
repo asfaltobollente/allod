@@ -42,6 +42,7 @@ groups:
     exclusive: true
     members:
       - "gemma-3-1b-q4"
+      - "ministral-3b-q4"
       - "qwen3-4b-q4"
       - "sd-turbo"
 
@@ -66,6 +67,18 @@ models:
       --host 127.0.0.1
       --port ${PORT}
       --model /models/Qwen3-4B-Q4_K_M.gguf
+      --ctx-size 4096
+      --threads 3
+      --threads-batch 4
+
+  # European LLM preset - Mistral AI (~2.1 GB GGUF, ~2.8-3.2 GB RAM at ctx 4096)
+  "ministral-3b-q4":
+    ttl: 180
+    cmd: >
+      llama-server
+      --host 127.0.0.1
+      --port ${PORT}
+      --model /models/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
       --ctx-size 4096
       --threads 3
       --threads-batch 4

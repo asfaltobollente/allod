@@ -18,7 +18,7 @@ levels:
       - Open WebUI leggera senza embedding/Whisper locali all'avvio
       - Router llama-swap on-demand con hot-swap esclusivo (massimo 1 modello attivo in RAM)
       - Scaricamento automatico dalla RAM dopo 180 secondi di inattività (TTL)
-      - Preset CPU AVX2 pronti per SLM (Gemma 3 1B), LLM (Qwen3 4B) e immagini (SD-Turbo GGUF)
+      - Preset CPU AVX2 pronti per SLM (Gemma 3 1B), EU (Ministral 3B), LLM (Qwen3 4B) e immagini (SD-Turbo GGUF)
     lacks:
       - Accelerazione GPU dedicata (esecuzione solo CPU Haswell AVX2)
       - Modelli multipli caricati simultaneamente

@@ -797,10 +797,10 @@ func TestAIWorkspaceQuadletsAndConfig(t *testing.T) {
 			t.Errorf("%s: expected globalTTL 180, got %d", cfgPath, parsed.GlobalTTL)
 		}
 		grp, ok := parsed.Groups["ai-workspace-exclusive"]
-		if !ok || !grp.Swap || !grp.Exclusive || len(grp.Members) != 3 {
+		if !ok || !grp.Swap || !grp.Exclusive || len(grp.Members) != 4 {
 			t.Errorf("%s: unexpected exclusive group config: %+v", cfgPath, grp)
 		}
-		for _, mID := range []string{"gemma-3-1b-q4", "qwen3-4b-q4", "sd-turbo"} {
+		for _, mID := range []string{"gemma-3-1b-q4", "ministral-3b-q4", "qwen3-4b-q4", "sd-turbo"} {
 			if _, ok := parsed.Models[mID]; !ok {
 				t.Errorf("%s: missing model %q", cfgPath, mID)
 			}

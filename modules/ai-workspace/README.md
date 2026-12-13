@@ -29,6 +29,7 @@ Valori indicativi su server **Ubuntu 24.04 x86_64 (8 GB RAM)** con gli altri mod
 | :--- | :--- | :--- | :--- | :--- |
 | **A riposo (idle > 180s)** | ~280 – 450 MB | ~20 – 40 MB | **~320 – 500 MB** | Nessun modello GGUF in RAM |
 | **Chat SLM (`gemma-3-1b-q4`)** | ~350 – 500 MB | ~1.5 – 2.0 GB | **~1.9 – 2.5 GB** | Risposta rapida su CPU 2C/4T (`--ctx-size 4096`) |
+| **Chat EU (`ministral-3b-q4`)** | ~350 – 500 MB | ~2.8 – 3.2 GB | **~3.2 – 3.7 GB** | Modello europeo Mistral AI 3B |
 | **Chat LLM (`qwen3-4b-q4`)** | ~350 – 500 MB | ~3.2 – 3.8 GB | **~3.6 – 4.3 GB** | Bilanciato qualità/RAM |
 | **Immagini (`sd-turbo`, 512x512, 4 step)** | ~350 – 500 MB | ~3.8 – 4.5 GB | **~4.2 – 5.0 GB** | Hot-swap automatico: scarica prima l'eventuale LLM |
 
@@ -66,6 +67,7 @@ groups:
     exclusive: true
     members:
       - "gemma-3-1b-q4"
+      - "ministral-3b-q4"
       - "qwen3-4b-q4"
       - "sd-turbo"
       - "nuovo-modello-q4"

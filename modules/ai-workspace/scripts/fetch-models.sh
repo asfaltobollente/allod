@@ -13,22 +13,26 @@ MODELS_DIR="${ALLOD_AI_MODELS_DIR:-${DEFAULT_DIR}}"
 
 DO_SLM=0
 DO_LLM=0
+DO_EU=0
 DO_SD=0
 
 if [[ $# -eq 0 ]]; then
   DO_SLM=1
   DO_LLM=1
+  DO_EU=1
   DO_SD=1
 fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --all)
-      DO_SLM=1; DO_LLM=1; DO_SD=1; shift ;;
+      DO_SLM=1; DO_LLM=1; DO_EU=1; DO_SD=1; shift ;;
     --slm)
       DO_SLM=1; shift ;;
     --llm)
       DO_LLM=1; shift ;;
+    --eu|--ministral)
+      DO_EU=1; shift ;;
     --sd)
       DO_SD=1; shift ;;
     --dir)
@@ -40,6 +44,7 @@ Allod AI Workspace - Download Modelli GGUF (CPU AVX2 / 8 GB RAM)
 Opzioni:
   --all         Scarica tutti i preset consigliati (default se omesso)
   --slm         Scarica gemma-3-1b-it-Q4_K_M.gguf (~806 MB, veloce)
+  --eu          Scarica Ministral-3-3B-Instruct-2512-Q4_K_M.gguf (~2.1 GB, europeo Mistral AI)
   --llm         Scarica Qwen3-4B-Q4_K_M.gguf (~2.5 GB, bilanciato)
   --sd          Scarica sd_turbo_q4_0.gguf (~1.85 GB, immagini 4 step)
   --dir PATH    Cartella destinazione (default: /mnt/allod-storage/ai-workspace/models)
@@ -56,6 +61,7 @@ if [[ ! -w "${MODELS_DIR}" ]] && command -v podman >/dev/null 2>&1; then
   echo "==> ${MODELS_DIR} gestita da subuid Podman: eseguo in podman unshare..."
   exec podman unshare "$0" \
     $([[ "${DO_SLM}" -eq 1 ]] && echo "--slm") \
+    $([[ "${DO_EU}" -eq 1 ]] && echo "--eu") \
     $([[ "${DO_LLM}" -eq 1 ]] && echo "--llm") \
     $([[ "${DO_SD}" -eq 1 ]] && echo "--sd") \
     --dir "${MODELS_DIR}"
@@ -85,6 +91,10 @@ download_hf_file() {
 
 if [[ "${DO_SLM}" -eq 1 ]]; then
   download_hf_file "ggml-org/gemma-3-1b-it-GGUF" "gemma-3-1b-it-Q4_K_M.gguf"
+fi
+
+if [[ "${DO_EU}" -eq 1 ]]; then
+  download_hf_file "mistralai/Ministral-3-3B-Instruct-2512-GGUF" "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
 fi
 
 if [[ "${DO_LLM}" -eq 1 ]]; then
