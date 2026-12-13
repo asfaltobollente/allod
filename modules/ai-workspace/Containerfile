@@ -12,11 +12,11 @@ RUN git clone --depth 1 https://github.com/mostlygeek/llama-swap.git . \
     && npm ci --no-audit --no-fund \
     && npm run build
 
-FROM docker.io/library/golang:1.24-bookworm AS go-builder
+FROM docker.io/library/golang:bookworm AS go-builder
 ARG TARGETARCH
 WORKDIR /src
 COPY --from=ui-builder /src /src
-RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" \
+RUN GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" \
     go build -tags embed_ui -trimpath -ldflags="-s -w" -o /out/llama-swap .
 
 FROM docker.io/library/debian:bookworm-slim AS cpp-builder
