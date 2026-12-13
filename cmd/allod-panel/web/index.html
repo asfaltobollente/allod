@@ -2737,6 +2737,76 @@ sudo systemctl enable --now allod-helperd</pre>
     </div>
   </div>
 
+  <!-- MODAL: GESTIONE MODELLI & MOTORE AI WORKSPACE (ZERO-SSH) -->
+  <div id="modal-ai-workspace-models" class="modal-overlay hidden">
+    <div class="modal-card" style="max-width:740px; max-height:92vh; display:flex; flex-direction:column;">
+      <div class="modal-header" style="padding-bottom:12px; border-bottom:1px solid var(--card-border);">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:24px;">✨</span>
+          <div>
+            <h3 style="margin:0; font-size:15px; font-weight:700;">AI Workspace — Motore &amp; Modelli GGUF</h3>
+            <p style="margin:2px 0 0 0; font-size:11.5px; color:var(--text-muted);">Scarica i modelli in 1 click: caricamento on-demand, massimo 1 modello attivo in RAM (TTL 180s).</p>
+          </div>
+        </div>
+        <button class="btn btn-sm btn-ghost" onclick="closeAIWorkspaceModelsModal()" style="font-size:16px;">✕</button>
+      </div>
+
+      <div class="modal-body" style="padding:14px 16px; overflow-y:auto; flex:1;">
+        <!-- Engine Build Status -->
+        <div style="background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22); border-radius:8px; padding:10px 12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div style="font-size:12px; font-weight:600; color:var(--foreground);">Motore Locale: <code>localhost/allod-llama-swap:avx2</code></div>
+              <div id="ai-ws-engine-sub" style="font-size:11px; color:var(--text-muted); margin-top:2px;">Verifica stato immagine...</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="ai-ws-engine-badge" class="badge badge-secondary" style="font-size:11px;">Verifica...</span>
+              <button type="button" class="btn btn-sm btn-outline-info" id="btn-ai-ws-build" onclick="triggerAIWorkspaceBuild()" style="font-size:11px;">🔨 Compila / Aggiorna</button>
+            </div>
+          </div>
+          <div id="ai-ws-build-console" class="hidden" style="margin-top:10px; background:#090d16; border:1px solid rgba(255,255,255,0.08); border-radius:6px; padding:8px 10px; font-family:monospace; font-size:11px; line-height:1.45; color:#cbd5e1; max-height:150px; overflow-y:auto; white-space:pre-wrap;"></div>
+        </div>
+
+        <!-- Preset & Configured Models -->
+        <div style="font-size:12px; font-weight:600; color:var(--foreground); margin-bottom:8px;">Modelli Disponibili:</div>
+        <div id="ai-ws-models-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
+          <div style="font-size:12px; color:var(--text-muted);">Caricamento catalogo modelli...</div>
+        </div>
+
+        <!-- Custom Hugging Face / GGUF Form -->
+        <div style="border-top:1px solid var(--card-border); padding-top:12px;">
+          <div style="font-size:12px; font-weight:600; color:var(--foreground); margin-bottom:8px;">Aggiungi Modello Custom (.gguf):</div>
+          <div style="display:grid; grid-template-columns:1fr 2fr 130px; gap:8px; margin-bottom:6px;">
+            <div>
+              <label for="ai-ws-custom-id" style="display:block; font-size:11px; font-weight:600; margin-bottom:3px;">ID Modello</label>
+              <input type="text" id="ai-ws-custom-id" class="form-control form-control-sm" placeholder="es. phi-4-mini" />
+            </div>
+            <div>
+              <label for="ai-ws-custom-url" style="display:block; font-size:11px; font-weight:600; margin-bottom:3px;">URL diretto HTTPS (.gguf)</label>
+              <input type="url" id="ai-ws-custom-url" class="form-control form-control-sm" placeholder="https://huggingface.co/.../model.gguf" />
+            </div>
+            <div>
+              <label for="ai-ws-custom-type" style="display:block; font-size:11px; font-weight:600; margin-bottom:3px;">Motore</label>
+              <select id="ai-ws-custom-type" class="form-control form-control-sm">
+                <option value="llm">Chat (llama.cpp)</option>
+                <option value="sd">Immagini (sd.cpp)</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <small style="color:var(--text-muted); font-size:10.5px;">Scarica in <code>/models</code> e aggiunge automaticamente il modello a <code>config.yaml</code> (hot-reload istantaneo).</small>
+            <button type="button" class="btn btn-sm btn-primary" onclick="submitCustomAIWorkspaceModel()">➕ Scarica &amp; Registra</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="padding:12px 16px; border-top:1px solid var(--card-border); display:flex; justify-content:space-between; align-items:center;">
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="refreshAIWorkspaceModels()">🔄 Aggiorna Stato</button>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="closeAIWorkspaceModelsModal()">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
   </div>
 
   <!-- MODAL: AGGIORNAMENTO MODULI ALLOD (TRANSAZIONALE CON ROLLBACK AUTOMATICO) -->

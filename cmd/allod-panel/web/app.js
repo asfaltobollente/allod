@@ -382,7 +382,7 @@ function renderLaunchpad() {
       url: `https://${activeHost}:3000`,
       path: null,
       primaryActionText: '✨ Apri Open WebUI',
-      secondaryActionText: null
+      secondaryActionText: '📦 Modelli AI'
     },
     {
       id: 'shares',
@@ -556,6 +556,7 @@ function renderLaunchpad() {
               ${app.secondaryActionText}
             </button>
           ` : ''}
+          ${app.id === 'ai-workspace' ? `<button type="button" class="launchpad-btn-secondary" onclick="openAIWorkspaceModelsModal()">📦 Modelli AI</button>` : ''}
           ${app.id === 'odysseus' ? `
             <button type="button" class="launchpad-btn-secondary" onclick="openOdysseusUpdateModal()" title="Aggiorna Odysseus" style="margin-right:6px;">⚡ Aggiorna</button><button type="button" class="launchpad-btn-secondary" onclick="fetchOdysseusTempPassword(this)">
               ${app.secondaryActionText}
@@ -1499,7 +1500,7 @@ function createModuleCard(mod) {
 
     let odysseusQuickBtn = (mod.id === 'odysseus')
       ? `<button class="btn btn-sm btn-primary" onclick="fetchOdysseusTempPassword(this)" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Leggi e copia la password admin di Odysseus">🔑 Password</button>`
-      : ``;
+      : (mod.id === 'ai-workspace' ? `<button class="btn btn-sm btn-primary" onclick="openAIWorkspaceModelsModal()" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Gestisci e scarica modelli GGUF">📦 Modelli AI</button>` : ``);
 
     actionButtons = `
       ${updateBtn}
@@ -1527,7 +1528,7 @@ function createModuleCard(mod) {
 
     let odysseusQuickBtn = (mod.id === 'odysseus')
       ? `<button class="btn btn-sm btn-primary" onclick="fetchOdysseusTempPassword(this)" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Leggi e copia la password admin di Odysseus">🔑 Password</button>`
-      : ``;
+      : (mod.id === 'ai-workspace' ? `<button class="btn btn-sm btn-primary" onclick="openAIWorkspaceModelsModal()" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Gestisci e scarica modelli GGUF">📦 Modelli AI</button>` : ``);
 
     actionButtons = `
       ${mod.id !== 'storage' ? `<button class="btn btn-sm btn-outline-danger" onclick="stopModule('${mod.id}')" style="padding:2px 8px; font-size:11px; margin-left:8px;">⏹ ${t('btn_stop')}</button>` : ''}
@@ -1552,7 +1553,7 @@ function createModuleCard(mod) {
       statusBadge = `<span class="badge badge-success">${t('status_running')}</span>`;
       let odysseusQuickBtn = (mod.id === 'odysseus')
         ? `<button class="btn btn-sm btn-primary" onclick="fetchOdysseusTempPassword(this)" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Leggi e copia la password admin di Odysseus">🔑 Password</button>`
-        : ``;
+        : (mod.id === 'ai-workspace' ? `<button class="btn btn-sm btn-primary" onclick="openAIWorkspaceModelsModal()" style="padding:2px 8px; font-size:11px; margin-right:4px;" title="Gestisci e scarica modelli GGUF">📦 Modelli AI</button>` : ``);
       let backupRingBtn = (mod.id === 'backup')
         ? `<button class="btn btn-sm btn-outline-info" onclick="switchToTab('ring')" style="padding:2px 8px; font-size:11px; margin-left:4px;" title="Apri scheda Ring Federation">🤝 Ring</button>`
         : ``;
@@ -1947,6 +1948,7 @@ function createModuleCard(mod) {
             ${networkBoxHtml}
             ${watchBoxHtml}
             ${odysseusBoxHtml}
+            ${mod.id === 'ai-workspace' ? `<div style="margin-top:8px; padding:10px 12px; background:rgba(30,41,59,0.6); border:1px solid var(--card-border); border-radius:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;"><div><div style="font-size:11.5px; font-weight:600;">✨ Modelli AI On-Demand (GGUF)</div><div style="font-size:10.5px; color:var(--text-muted);">Scarica LLM/SLM o Stable Diffusion senza terminale.</div></div><button class="btn btn-sm btn-primary" onclick="openAIWorkspaceModelsModal()" style="padding:4px 12px; font-size:11px; font-weight:600;">📦 Gestisci Modelli AI</button></div>` : ''}
             ${(mod.id === 'storage') ? `
               <div style="margin-top:6px; padding:8px; background:rgba(239, 68, 68, 0.08); border:1px solid rgba(239, 68, 68, 0.25); border-radius:6px;">
                 ${isLocked ? `
@@ -2028,6 +2030,7 @@ function createModuleCard(mod) {
       ${networkBoxHtml}
       ${watchBoxHtml}
       ${odysseusBoxHtml}
+      ${mod.id === 'ai-workspace' ? `<div style="margin-top:10px; padding:10px 12px; background:rgba(30,41,59,0.6); border:1px solid var(--card-border); border-radius:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;"><div><div style="font-size:11.5px; font-weight:600;">✨ Motore &amp; Modelli AI (Plug &amp; Play)</div><div style="font-size:10.5px; color:var(--text-muted);">Scarica i preset consigliati o aggiungi GGUF personalizzati senza SSH.</div></div><button class="btn btn-sm btn-primary" onclick="openAIWorkspaceModelsModal()" style="padding:4px 12px; font-size:11px; font-weight:600;">📦 Gestisci Modelli AI</button></div>` : ''}
       ${isLocked ? `
         <div class="card-protected-bar">
           <span>🔒 <strong>${t('status_protected_short', 'Dati Protetti')}:</strong> ${t('protected_pool_note', 'Salvati su pool NAS RAID 1. Clicca Sblocca per modifiche.')}</span>
@@ -8353,3 +8356,185 @@ window.closeModuleUpdateModal = closeModuleUpdateModal;
 window.setMockUpdateTarget = setMockUpdateTarget;
 window.runModuleUpdate = runModuleUpdate;
 window.copyModuleUpdateLogs = copyModuleUpdateLogs;
+
+let aiWorkspacePollTimer = null;
+
+function openAIWorkspaceModelsModal() {
+  const modal = document.getElementById('modal-ai-workspace-models');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  refreshAIWorkspaceModels();
+  if (aiWorkspacePollTimer) clearInterval(aiWorkspacePollTimer);
+  aiWorkspacePollTimer = setInterval(refreshAIWorkspaceModels, 2500);
+}
+
+function closeAIWorkspaceModelsModal() {
+  const modal = document.getElementById('modal-ai-workspace-models');
+  if (modal) modal.classList.add('hidden');
+  if (aiWorkspacePollTimer) {
+    clearInterval(aiWorkspacePollTimer);
+    aiWorkspacePollTimer = null;
+  }
+}
+
+async function refreshAIWorkspaceModels() {
+  const badge = document.getElementById('ai-ws-engine-badge');
+  const sub = document.getElementById('ai-ws-engine-sub');
+  const consoleEl = document.getElementById('ai-ws-build-console');
+  const buildBtn = document.getElementById('btn-ai-ws-build');
+  const listEl = document.getElementById('ai-ws-models-list');
+  if (!listEl) return;
+
+  try {
+    const res = await fetch('/api/modules/ai-workspace/models', { cache: 'no-store' });
+    const data = await res.json();
+    if (!data || data.status !== 'ok' || !data.data) return;
+
+    const d = data.data;
+    if (d.image_building) {
+      if (badge) { badge.className = 'badge badge-warning'; badge.textContent = '⏳ Compilazione...'; }
+      if (sub) sub.textContent = 'Compilazione llama-swap + llama.cpp + stable-diffusion.cpp (CPU AVX2) in corso...';
+      if (buildBtn) buildBtn.disabled = true;
+    } else if (d.image_ready) {
+      if (badge) { badge.className = 'badge badge-success'; badge.textContent = '🟢 Pronta'; }
+      if (sub) sub.textContent = 'Immagine locale pronta per Podman Quadlet.';
+      if (buildBtn) buildBtn.disabled = false;
+    } else {
+      if (badge) { badge.className = 'badge badge-danger'; badge.textContent = '⚠️ Da compilare'; }
+      if (sub) sub.textContent = d.build_error ? ('Errore build: ' + d.build_error) : 'Premi "Compila / Aggiorna" oppure abilita il modulo per avviare la build automatica.';
+      if (buildBtn) buildBtn.disabled = false;
+    }
+
+    if (consoleEl) {
+      if ((d.image_building || d.build_error) && Array.isArray(d.build_logs) && d.build_logs.length > 0) {
+        consoleEl.classList.remove('hidden');
+        consoleEl.textContent = d.build_logs.slice(-40).join('\n');
+        consoleEl.scrollTop = consoleEl.scrollHeight;
+      } else {
+        consoleEl.classList.add('hidden');
+      }
+    }
+
+    const models = d.models || [];
+    if (models.length === 0) {
+      listEl.innerHTML = '<div style="font-size:12px; color:var(--text-muted);">Nessun modello configurato.</div>';
+      return;
+    }
+
+    listEl.innerHTML = models.map(m => {
+      let statusHtml = '<span class="badge badge-secondary" style="font-size:10.5px;">⚪ Non scaricato</span>';
+      let actionHtml = `<button type="button" class="btn btn-sm btn-primary" onclick="downloadAIWorkspaceModel(${jsArg(m.id)})" style="font-size:11px; padding:3px 10px;">⬇️ Scarica</button>`;
+      if (m.downloading) {
+        const pct = m.total_bytes > 0 ? Math.min(100, Math.round((m.downloaded_bytes / m.total_bytes) * 100)) : 0;
+        const mbDone = (m.downloaded_bytes / (1024 * 1024)).toFixed(0);
+        statusHtml = `<span class="badge badge-warning" style="font-size:10.5px;">⏳ ${pct > 0 ? pct + '%' : mbDone + ' MB'}</span>`;
+        actionHtml = `<button type="button" class="btn btn-sm btn-secondary" disabled style="font-size:11px; padding:3px 10px;">Scaricamento...</button>`;
+      } else if (m.installed) {
+        statusHtml = `<span class="badge badge-success" style="font-size:10.5px;">✅ Installato (${escapeHtml(m.installed_human || m.size_label)})</span>`;
+        actionHtml = `<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteAIWorkspaceModel(${jsArg(m.id)})" style="font-size:11px; padding:3px 10px;">🗑️ Rimuovi</button>`;
+      } else if (m.error) {
+        statusHtml = `<span class="badge badge-danger" style="font-size:10.5px;" title="${escapeHtml(m.error)}">❌ Errore</span>`;
+      }
+
+      const typeLabel = m.type === 'sd' ? '🎨 Immagini' : '💬 Chat';
+      const extraBadge = m.badge ? `<span class="badge badge-info" style="font-size:10px; margin-left:4px;">${escapeHtml(m.badge)}</span>` : '';
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; background:rgba(255,255,255,0.03); border:1px solid var(--card-border); border-radius:8px;">
+          <div style="flex:1; min-width:220px;">
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+              <strong style="font-size:13px; color:var(--foreground);">${escapeHtml(m.id)}</strong>
+              <span class="badge badge-secondary" style="font-size:10px;">${typeLabel}</span>
+              ${extraBadge}
+              ${statusHtml}
+            </div>
+            <div style="font-size:11px; color:var(--text-muted); margin-top:3px;">
+              ${escapeHtml(m.description)} &bull; <code>${escapeHtml(m.filename)}</code> (${escapeHtml(m.size_label)} &bull; ${escapeHtml(m.ram_label)})
+            </div>
+            ${m.error ? `<div style="font-size:11px; color:#f87171; margin-top:2px;">${escapeHtml(m.error)}</div>` : ''}
+          </div>
+          <div>${actionHtml}</div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    console.error('refreshAIWorkspaceModels error:', e);
+  }
+}
+
+async function downloadAIWorkspaceModel(id) {
+  try {
+    const res = await apiPost('/api/modules/ai-workspace/models/download', { id });
+    if (res && res.status === 'ok') {
+      if (typeof showAlert === 'function') showAlert(res.message || `Download di ${id} avviato`, 'success');
+      refreshAIWorkspaceModels();
+    } else if (typeof showAlert === 'function') {
+      showAlert((res && res.message) || 'Errore avvio download', 'danger');
+    }
+  } catch (e) {
+    if (typeof showAlert === 'function') showAlert('Errore: ' + e.message, 'danger');
+  }
+}
+
+async function submitCustomAIWorkspaceModel() {
+  const idEl = document.getElementById('ai-ws-custom-id');
+  const urlEl = document.getElementById('ai-ws-custom-url');
+  const typeEl = document.getElementById('ai-ws-custom-type');
+  const id = idEl ? idEl.value.trim() : '';
+  const url = urlEl ? urlEl.value.trim() : '';
+  const type = typeEl ? typeEl.value : 'llm';
+
+  if (!id || !url) {
+    if (typeof showAlert === 'function') showAlert('Inserisci sia ID Modello sia URL HTTPS .gguf', 'warning');
+    return;
+  }
+  try {
+    const res = await apiPost('/api/modules/ai-workspace/models/download', { id, url, type });
+    if (res && res.status === 'ok') {
+      if (typeof showAlert === 'function') showAlert(res.message, 'success');
+      if (idEl) idEl.value = '';
+      if (urlEl) urlEl.value = '';
+      refreshAIWorkspaceModels();
+    } else if (typeof showAlert === 'function') {
+      showAlert((res && res.message) || 'Errore validazione modello custom', 'danger');
+    }
+  } catch (e) {
+    if (typeof showAlert === 'function') showAlert('Errore: ' + e.message, 'danger');
+  }
+}
+
+async function deleteAIWorkspaceModel(id) {
+  if (!confirm(`Rimuovere il file GGUF di "${id}" dal disco?`)) return;
+  try {
+    const res = await apiPost('/api/modules/ai-workspace/models/delete', { id });
+    if (res && res.status === 'ok') {
+      if (typeof showAlert === 'function') showAlert(res.message, 'success');
+      refreshAIWorkspaceModels();
+    } else if (typeof showAlert === 'function') {
+      showAlert((res && res.message) || 'Errore rimozione', 'danger');
+    }
+  } catch (e) {
+    if (typeof showAlert === 'function') showAlert('Errore: ' + e.message, 'danger');
+  }
+}
+
+async function triggerAIWorkspaceBuild() {
+  try {
+    const res = await apiPost('/api/modules/ai-workspace/build-image', {});
+    if (res && res.status === 'ok') {
+      if (typeof showAlert === 'function') showAlert(res.message, 'success');
+      refreshAIWorkspaceModels();
+    } else if (typeof showAlert === 'function') {
+      showAlert((res && res.message) || 'Errore avvio build', 'danger');
+    }
+  } catch (e) {
+    if (typeof showAlert === 'function') showAlert('Errore: ' + e.message, 'danger');
+  }
+}
+
+window.openAIWorkspaceModelsModal = openAIWorkspaceModelsModal;
+window.closeAIWorkspaceModelsModal = closeAIWorkspaceModelsModal;
+window.refreshAIWorkspaceModels = refreshAIWorkspaceModels;
+window.downloadAIWorkspaceModel = downloadAIWorkspaceModel;
+window.submitCustomAIWorkspaceModel = submitCustomAIWorkspaceModel;
+window.deleteAIWorkspaceModel = deleteAIWorkspaceModel;
+window.triggerAIWorkspaceBuild = triggerAIWorkspaceBuild;

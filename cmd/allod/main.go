@@ -393,6 +393,9 @@ var startCmd = &cobra.Command{
 					}
 					continue
 				}
+				if modName == "ai-workspace" {
+					ensureAIWorkspaceImageCLI()
+				}
 				_ = exec.Command("systemctl", "--user", "start", "--no-block", modName+"-postgres").Run()
 				_ = exec.Command("systemctl", "--user", "start", "--no-block", modName+"-valkey").Run()
 				_ = exec.Command("systemctl", "--user", "start", "--no-block", modName+"-llama-swap").Run()
@@ -414,6 +417,9 @@ var startCmd = &cobra.Command{
 				fmt.Printf("✓ Modulo 'network' avviato con successo (NetBird Mesh)\n")
 				return
 			}
+			if target == "ai-workspace" {
+				ensureAIWorkspaceImageCLI()
+			}
 			_ = exec.Command("systemctl", "--user", "start", "--no-block", target+"-postgres").Run()
 			_ = exec.Command("systemctl", "--user", "start", "--no-block", target+"-valkey").Run()
 			_ = exec.Command("systemctl", "--user", "start", "--no-block", target+"-llama-swap").Run()
@@ -425,6 +431,49 @@ var startCmd = &cobra.Command{
 			fmt.Printf("✓ Modulo '%s' avviato con successo\n", target)
 		}
 	},
+}
+
+// ensureAIWorkspaceImageCLI builds localhost/allod-llama-swap:avx2 automatically on first start if missing.
+func ensureAIWorkspaceImageCLI() {
+	const imgRef = "localhost/allod-llama-swap:avx2"
+	if exec.Command("podman", "image", "exists", imgRef).Run() == nil {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{
+		filepath.Join("modules", "ai-workspace"),
+		"/usr/local/share/allod/modules/ai-workspace",
+	}
+	if home != "" {
+		candidates = append([]string{filepath.Join(home, "allod", "modules", "ai-workspace")}, candidates...)
+	}
+	var modDir string
+	for _, c := range candidates {
+		if fi, err := os.Stat(filepath.Join(c, "Containerfile")); err == nil && !fi.IsDir() {
+			modDir = c
+			break
+		}
+	}
+	if modDir == "" {
+		fmt.Println("  ⚠️  Containerfile di ai-workspace non trovato: salta build automatica")
+		return
+	}
+	targetArch := "amd64"
+	if runtime.GOARCH == "arm64" {
+		targetArch = "arm64"
+	}
+	fmt.Printf("  🔨 Compilazione prima immagine %s (CPU %s)...\n", imgRef, targetArch)
+	bCmd := exec.Command("podman", "build",
+		"--build-arg", "TARGETARCH="+targetArch,
+		"--tag", imgRef,
+		"-f", filepath.Join(modDir, "Containerfile"),
+		modDir,
+	)
+	bCmd.Stdout = os.Stdout
+	bCmd.Stderr = os.Stderr
+	if err := bCmd.Run(); err != nil {
+		fmt.Printf("  ✗ Errore build %s: %v\n", imgRef, err)
+	}
 }
 
 // stopCmd stops module services

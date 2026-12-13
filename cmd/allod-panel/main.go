@@ -2556,6 +2556,22 @@ echo ""
 		reloadOut, _ := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput()
 		_ = exec.Command("systemctl", "--user", "reset-failed").Run()
 
+		if req.Module == "ai-workspace" && !isAIWorkspaceImageReady() {
+			if _, errB := startAIWorkspaceImageBuild(true); errB != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(PanelResponse{
+					Status:  "error",
+					Message: fmt.Sprintf("Impossibile avviare la compilazione dell'immagine ai-workspace: %v", errB),
+				})
+				return
+			}
+			json.NewEncoder(w).Encode(PanelResponse{
+				Status:  "ok",
+				Message: "Modulo ai-workspace abilitato! Compilazione automatica dell'immagine CPU AVX2 avviata in background: i container partiranno automaticamente al termine (segui i progressi in 'Modelli AI' o 'Diagnostica').",
+			})
+			return
+		}
+
 		// Start secondary containers first if any
 		_ = exec.Command("systemctl", "--user", "start", req.Module+"-postgres").Run()
 		_ = exec.Command("systemctl", "--user", "start", req.Module+"-valkey").Run()
@@ -3136,6 +3152,15 @@ echo ""
 						report.WriteString(fmt.Sprintf("  ✗ %-12s Errore avvio NetBird: %v\n", modID, err))
 					} else {
 						report.WriteString(fmt.Sprintf("  ▶ %-12s Avviato (NetBird native)\n", modID))
+					}
+					continue
+				}
+
+				if modID == "ai-workspace" && !isAIWorkspaceImageReady() {
+					if _, errB := startAIWorkspaceImageBuild(true); errB != nil {
+						report.WriteString(fmt.Sprintf("  ✗ %-12s Errore compilazione immagine: %v\n", modID, errB))
+					} else {
+						report.WriteString(fmt.Sprintf("  ⏳ %-12s Compilazione immagine AVX2 avviata in background (avvio automatico al termine)\n", modID))
 					}
 					continue
 				}
@@ -4522,6 +4547,22 @@ WantedBy=default.target
 					}
 				}
 			}
+
+			if modName == "ai-workspace" {
+				building, buildErr, buildLogs := aiWorkspaceTracker.statusSnapshot()
+				if building || buildErr != "" || len(buildLogs) > 0 {
+					statusHeader := "Pronta"
+					if building {
+						statusHeader = "Compilazione immagine AVX2 in corso..."
+					} else if buildErr != "" {
+						statusHeader = "Errore compilazione: " + buildErr
+					}
+					statusOut = append(statusOut, []byte("\n\n=== 🔨 Build Immagine ai-workspace: "+statusHeader+" ===\n")...)
+					if len(buildLogs) > 0 {
+						logsOut = append(logsOut, []byte("\n\n=== 🔨 Log Compilazione localhost/allod-llama-swap:avx2 ===\n"+strings.Join(buildLogs, "\n"))...)
+					}
+				}
+			}
 		}
 
 		data := map[string]interface{}{
@@ -4536,6 +4577,10 @@ WantedBy=default.target
 
 	mux.HandleFunc("/api/modules/odysseus/temp-password", handleOdysseusTempPassword)
 	mux.HandleFunc("/api/modules/odysseus/update", handleOdysseusUpdate)
+	mux.HandleFunc("/api/modules/ai-workspace/models", handleAIWorkspaceModels)
+	mux.HandleFunc("/api/modules/ai-workspace/models/download", handleAIWorkspaceModelDownload)
+	mux.HandleFunc("/api/modules/ai-workspace/models/delete", handleAIWorkspaceModelDelete)
+	mux.HandleFunc("/api/modules/ai-workspace/build-image", handleAIWorkspaceBuildImage)
 
 	// API Module Updates: Check update availability across all modules
 	mux.HandleFunc("/api/modules/updates", func(w http.ResponseWriter, r *http.Request) {
