@@ -8,7 +8,7 @@ levels:
   off:
     ram_mb: 0
   standard:
-    ram_mb: 5500
+    ram_mb: 2500
     disk_gb: 15
     requires:
       modules: [storage]
